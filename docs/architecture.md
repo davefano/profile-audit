@@ -68,15 +68,37 @@ A rule is `{ id, section, weight, bonus?, title, needs, check }`:
 To add a rule, add it to `RULES` and a case to `packages/core/test/audit.test.ts`;
 the complete-profile test must still pass every rule.
 
-Featured, recommendations and endorsements come from the profile cards
-(`PROFILE_CARDS` in `endpoints.ts`): server-rendered UI in the viewer's
-language, read by their English headings. Not read yet: open-to-work, the
-custom button and contact info. Activity is the profile's Activity card, which
-may not include comments and reactions.
+### What a capture reads
 
-The profile payload's `summary` has its line breaks removed (role descriptions
-keep theirs), so the About rules read a sentence end followed by a capital
-letter as a break: `aboutLines()` in `rules.ts`.
+`captureProfile()` reads the whole profile, one request at a time with a short
+pause between them (11 requests, about 10 seconds):
+
+| Request | Gives |
+|---|---|
+| full profile (voyager) | identity, photo, banner, headline, About, education, section totals |
+| position groups (voyager, paged) | every role; the full profile stops at 10 companies |
+| skills (voyager) | every skill's name; the full profile stops at 20 |
+| skills details (RSC pager) | each skill's endorsement count |
+| recommendations received (voyager) | how many recommendations others wrote |
+| cards above Activity (RSC) | About with its real line breaks, and Featured |
+| Activity card (RSC) | recent posts and followers |
+| profile page HTML | connection and follower counts |
+| About-this-member dialog (RSC) | join date, verifications |
+| following state, resolve (voyager) | exact followers, profile ID |
+
+The Activity card shows posts only. When none is from the last 30 days, the
+capture also reads the member's Comments tab (comment IDs encode when they
+were written) and, if that has nothing recent either, the Reactions tab (the
+reacted-to post's date bounds the reaction). Those pages are 10–30 MB, so only
+their IDs are kept.
+
+RSC cards are UI text in the viewer's language; Featured is found by its
+English heading. Not read yet: open-to-work, the custom button, Services,
+contact info and media attached to roles.
+
+The profile API sometimes drops About's line breaks; `summaryLines` takes the
+card's lines then, and the About rules fall back to reading "sentence.Capital"
+as a break only when neither source kept them (`aboutLines()` in `rules.ts`).
 
 ## Planned: AI suggestions
 

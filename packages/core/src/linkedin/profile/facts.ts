@@ -49,6 +49,8 @@ export interface ProfileFacts {
   lastName: string | null;
   headline: string | null;
   summary: string | null;
+  /** The About section's lines as LinkedIn shows them. Null when neither source kept the line breaks. */
+  summaryLines: string[] | null;
   countryCode: string | null;
   geoName: string | null;
   industry: string | null;
@@ -78,12 +80,24 @@ export interface ProfileFacts {
     /** e.g. ["Identity: Verified by LinkedIn in April 2026"]. Empty = no verifications. */
     verifications: string[];
   } | null;
-  activity: { postCount: number; newestAt: number | null; oldestAt: number | null } | null;
+  /**
+   * Posts from the Activity card. When none is recent, comments and reactions
+   * are looked up too: `newestCommentAt` is when the latest comment was written,
+   * `newestReactedPostAt` when the latest post the member reacted to was published
+   * (the reaction came after). Null when not looked up or none.
+   */
+  activity: {
+    postCount: number;
+    newestAt: number | null;
+    oldestAt: number | null;
+    newestCommentAt: number | null;
+    newestReactedPostAt: number | null;
+  } | null;
   /** Whether the profile has a Featured section. Null when its card didn't load. */
   featured: boolean | null;
-  /** Recommendations others wrote for this member, as many as the card shows. Null when it didn't load. */
+  /** Recommendations others wrote for this member and show. Null when they didn't load. */
   recommendationsReceived: number | null;
-  /** Endorsements summed over the skills the Skills card shows. Null when it didn't load. */
+  /** Endorsements summed over every skill. Null when they didn't load. */
   endorsements: number | null;
 }
 
@@ -140,6 +154,28 @@ function imageUrl(pic: any): string | null {
   return typeof v?.rootUrl === 'string' && typeof seg === 'string' ? v.rootUrl + seg : null;
 }
 
+/** Roles in a payload, keeping only the owner's (child URNs embed the owner's profile ID). */
+function parsePositions(included: Entity[], pid: string | null): Position[] {
+  const byUrn = new Map(included.filter((e) => typeof e.entityUrn === 'string').map((e) => [e.entityUrn as string, e]));
+  const own = (e: Entity) => !String(e.entityUrn ?? '').includes('(') || (!!pid && String(e.entityUrn).includes(`(${pid},`));
+  return (
+    included
+      .filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Position') && own(e))
+      // Some Position entities are bare references (an entityUrn and nothing else); they aren't roles.
+      .filter((x) => x.title || x.companyName || x.dateRange)
+      .map((x) => ({
+        title: str(x.title),
+        company: str(x.companyName),
+        companyId: Number(String(x.companyUrn ?? '').match(/fsd_company:(\d+)$/)?.[1]) || null,
+        description: str(x.description),
+        location: str(x.locationName) ?? str(x.geoLocationName),
+        employmentType: str(byUrn.get(x.employmentTypeUrn)?.name),
+        start: ym(x.dateRange?.start),
+        end: ym(x.dateRange?.end),
+      }))
+  );
+}
+
 function parseFullProfile(json: unknown, want: { profileId: string | null; slug: string }) {
   const included = includedOf(json);
   const ofType = (suffix: string) => included.filter((e) => typeof e.$type === 'string' && e.$type.endsWith(suffix));
@@ -185,17 +221,7 @@ function parseFullProfile(json: unknown, want: { profileId: string | null; slug:
     photo: imageInfo(p.profilePicture),
     photoUrl: imageUrl(p.profilePicture),
     background: imageInfo(p.backgroundPicture),
-    // Some Position entities are bare references (an entityUrn and nothing else); they aren't roles.
-    positions: byType('.identity.profile.Position').filter((x) => x.title || x.companyName || x.dateRange).map((x) => ({
-      title: str(x.title),
-      company: str(x.companyName),
-      companyId: Number(String(x.companyUrn ?? '').match(/fsd_company:(\d+)$/)?.[1]) || null,
-      description: str(x.description),
-      location: str(x.locationName) ?? str(x.geoLocationName),
-      employmentType: str(byUrn.get(x.employmentTypeUrn)?.name),
-      start: ym(x.dateRange?.start),
-      end: ym(x.dateRange?.end),
-    })),
+    positions: parsePositions(included, pid),
     educations: byType('.identity.profile.Education').map((x) => ({
       school: str(x.schoolName),
       degree: str(x.degreeName),
@@ -263,19 +289,55 @@ export function parseActivity(rsc: string) {
 /** The cards above Activity show a "Featured" heading when the member has featured items. */
 export const parseFeatured = (rsc: string) => rscTexts(rsc).includes('Featured');
 
-/**
- * Received recommendations. Each one carries a line like "February 15, 2024,
- * Casey worked with Jordan but on different teams"; the card lists given ones
- * too ("…, Jordan worked with Casey…"), which start with the member's name.
- */
-export function parseRecommendationsReceived(rsc: string, firstName: string | null): number {
-  const lines = rscTexts(rsc)
-    .map((t) => /^[A-Z][a-z]+ \d{1,2}, \d{4}, (.+)$/.exec(t)?.[1])
-    .filter((x): x is string => !!x);
-  return firstName ? lines.filter((l) => !l.startsWith(`${firstName} `)).length : lines.length;
+/** Recommendations received: the collection's total, or the entries included. */
+export function parseRecommendationsReceived(json: unknown): number {
+  const total = (json as { data?: { paging?: { total?: unknown } } } | null)?.data?.paging?.total;
+  const n = includedOf(json).filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.Recommendation')).length;
+  return typeof total === 'number' ? Math.max(total, n) : n;
 }
 
-/** "6 endorsements", "1 endorsement" lines in the Skills card, summed. */
+/** Skill names from the skills collection. */
+export function parseSkillNames(json: unknown): string[] {
+  return includedOf(json)
+    .filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Skill'))
+    .map((e) => str(e.name))
+    .filter((x): x is string => !!x);
+}
+
+/** IDs of comments (`urn:li:comment:(activity:<post>,<comment>)`); a comment ID encodes when it was written. */
+export function commentIds(html: string): string[] {
+  return [...new Set([...html.matchAll(/urn:li:comment:\((?:activity|ugcPost):\d+,(\d{15,20})\)/g)].map((m) => m[1]!))];
+}
+
+/**
+ * The About section's lines from the cards above Activity. Each line renders as
+ * its own element, a <br> before every line but the first; an empty line is a
+ * paragraph break. Lines holding links or hashtags render differently and end
+ * the run, so this returns the leading run of plain lines.
+ */
+export function parseAboutLines(rsc: string): string[] | null {
+  const from = rsc.indexOf('"children":["About"]');
+  if (from < 0) return null;
+  const re = /\["\$","\$\w+","\d+",\{"children":\[(null|\["\$","br",null,\{\}\]),"((?:[^"\\]|\\.)*)"\]\}\]/g;
+  re.lastIndex = from;
+  const lines: string[] = [];
+  let end = -1;
+  for (let m = re.exec(rsc); m; m = re.exec(rsc)) {
+    if (end >= 0 && m.index - end > 2) break; // a gap: the run of lines is over
+    let text: string;
+    try {
+      text = JSON.parse(`"${m[2]}"`) as string;
+    } catch {
+      break;
+    }
+    if (m[1] === 'null' && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+    end = m.index + m[0].length;
+  }
+  return lines.length ? lines : null;
+}
+
+/** "6 endorsements", "1 endorsement" lines in the skills details list, summed. */
 export function parseEndorsements(rsc: string): number {
   return rscTexts(rsc).reduce((n, t) => n + Number(/^(\d[\d,]*) endorsements?$/.exec(t)?.[1]?.replace(/,/g, '') ?? 0), 0);
 }
@@ -302,6 +364,21 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
   const full = snap.payloads.fullProfile ? parseFullProfile(snap.payloads.fullProfile, { profileId: wantId, slug: snap.slug }) : null;
   const about = snap.payloads.about ? parseAbout(snap.payloads.about) : null;
   const activity = snap.payloads.activity ? parseActivity(snap.payloads.activity) : null;
+  // A failed comments or reactions lookup leaves activity unknown, not absent.
+  const activityKnown = !!activity && !snap.errors.recentCommentIds && !snap.errors.recentReactedPostIds;
+  const newest = (ids: string[] | undefined) => (ids?.length ? Math.max(...ids.map(postTimestampMs)) : null);
+
+  // Later payloads complete what the full profile cuts short.
+  const groupPages = snap.payloads.positionGroups;
+  const allPositions = groupPages?.length ? parsePositions(groupPages.flatMap(includedOf), full?.profileId ?? wantId) : null;
+  const skillNames = snap.payloads.skills != null ? parseSkillNames(snap.payloads.skills) : null;
+  const summary = full?.summary ?? null;
+  // The profile API sometimes drops About's line breaks; the card keeps them.
+  const summaryLines = summary?.includes('\n')
+    ? summary.split('\n')
+    : snap.payloads.aboveActivityCard != null
+      ? parseAboutLines(snap.payloads.aboveActivityCard)
+      : null;
 
   const profileId = full?.profileId ?? snap.profileId ?? profileIdFromUrn(resolved?.entityUrn);
   const memberId = full?.memberId ?? memberIdFromProfileId(profileId);
@@ -328,7 +405,8 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
     firstName: full?.firstName ?? null,
     lastName: full?.lastName ?? null,
     headline: full?.headline ?? null,
-    summary: full?.summary ?? null,
+    summary,
+    summaryLines,
     countryCode: full?.countryCode ?? null,
     geoName: full?.geoName ?? null,
     industry: full?.industry ?? null,
@@ -338,20 +416,27 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
     memorialized: full?.memorialized ?? null,
     photo: full?.photo ?? null,
     background: full?.background ?? null,
-    positions: full?.positions ?? [],
+    positions: allPositions && full ? allPositions : (full?.positions ?? []),
     educations: full?.educations ?? [],
-    skills: full?.skills ?? [],
-    skillCount: full?.skillCount ?? 0,
+    skills: skillNames?.length ? skillNames : (full?.skills ?? []),
+    skillCount: Math.max(full?.skillCount ?? 0, skillNames?.length ?? 0),
     sections: full?.sections ?? NO_SECTIONS,
     followers: typeof followerState === 'number' ? followerState : (activity?.followers ?? pageFollowers),
     connections,
     mutualConnections: snap.payloads.profilePageMutualCount ?? null,
     joined,
     about: about && { contactInfoUpdated: about.contactInfoUpdated, photoUpdated: about.photoUpdated, verifications: about.verifications },
-    activity: activity && { postCount: activity.postCount, newestAt: activity.newestAt, oldestAt: activity.oldestAt },
+    activity: activityKnown
+      ? {
+          postCount: activity!.postCount,
+          newestAt: activity!.newestAt,
+          oldestAt: activity!.oldestAt,
+          newestCommentAt: newest(snap.payloads.recentCommentIds),
+          newestReactedPostAt: newest(snap.payloads.recentReactedPostIds),
+        }
+      : null,
     featured: snap.payloads.aboveActivityCard != null ? parseFeatured(snap.payloads.aboveActivityCard) : null,
-    recommendationsReceived:
-      snap.payloads.recommendationsCard != null ? parseRecommendationsReceived(snap.payloads.recommendationsCard, full?.firstName ?? null) : null,
-    endorsements: snap.payloads.skillsCard != null ? parseEndorsements(snap.payloads.skillsCard) : null,
+    recommendationsReceived: snap.payloads.recommendations != null ? parseRecommendationsReceived(snap.payloads.recommendations) : null,
+    endorsements: snap.payloads.skillsDetails != null ? parseEndorsements(snap.payloads.skillsDetails) : null,
   };
 }

@@ -20,10 +20,21 @@ export interface RawSnapshot {
     activity?: string;
     /** RSC flight text of the cards above Activity: About and Featured. */
     aboveActivityCard?: string;
-    /** RSC flight text of the Recommendations card. */
-    recommendationsCard?: string;
-    /** RSC flight text of the Skills card, with endorsement counts. */
-    skillsCard?: string;
+    /** Pages of every role (the full profile stops at 10 companies). */
+    positionGroups?: unknown[];
+    /** Every skill's name. */
+    skills?: unknown;
+    /** RSC flight text of the skills details list, with endorsement counts. */
+    skillsDetails?: string;
+    /** Recommendations received. */
+    recommendations?: unknown;
+    /**
+     * IDs of recent comments (which encode when they were written), and of posts
+     * the member reacted to. Fetched only when posts show no recent activity;
+     * only the IDs are kept, since the pages are 10–30 MB.
+     */
+    recentCommentIds?: string[];
+    recentReactedPostIds?: string[];
     /** Count phrases found in the profile page HTML, e.g. ["500+ connections"]. */
     profilePageCounts?: string[];
     /**

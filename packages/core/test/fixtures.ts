@@ -19,6 +19,12 @@ export function postIdAt(ms: number): string {
   return ((BigInt(ms) << 22n) | 1234n).toString();
 }
 
+/** About lines the way the cards above Activity render them: a <br> before every line but the first. */
+function rscLines(lines: string[]): string {
+  const rows = lines.map((t, i) => ['$', '$7', String(i), { children: [i ? ['$', 'br', null, {}] : null, t] }]);
+  return `40:${JSON.stringify(['$', 'p', null, { children: [rows] }])}`;
+}
+
 /** Serialize text nodes the way an RSC flight stream does. */
 function rsc(texts: string[]): string {
   return texts.map((t, i) => `${i.toString(16)}:${JSON.stringify(['$', 'p', null, { className: 'x', children: [t] }])}`).join('\n');
@@ -26,6 +32,15 @@ function rsc(texts: string[]): string {
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const monthYear = (ms: number) => `${MONTHS[new Date(ms).getUTCMonth()]} ${new Date(ms).getUTCFullYear()}`;
+
+export interface FakePosition {
+  title: string;
+  company: string;
+  startYear: number;
+  endYear?: number;
+  companyId?: number;
+  description?: string;
+}
 
 export interface FakeProfile {
   memberId?: number;
@@ -37,7 +52,9 @@ export interface FakeProfile {
   premium?: boolean;
   influencer?: boolean;
   photoUploadedAt?: number | null;
-  positions?: Array<{ title: string; company: string; startYear: number; endYear?: number; companyId?: number; description?: string }>;
+  positions?: FakePosition[];
+  /** Older roles that only the paged Experience list returns, not the full profile. */
+  olderPositions?: FakePosition[];
   /** Upload time of a custom background banner; none by default. */
   backgroundUploadedAt?: number | null;
   certifications?: number;
@@ -56,11 +73,16 @@ export interface FakeProfile {
   connections?: string | null;
   followers?: number | null;
   postTimes?: number[] | null;
+  /** When the member last commented / reacted to posts from; set only when posts are stale, as the capture does. */
+  commentTimes?: number[];
+  reactedPostTimes?: number[];
   /** Whether the Featured card shows; null drops the cards-above-Activity payload. */
   featured?: boolean | null;
-  /** Recommendations received and given; null drops the Recommendations card. */
-  recommendations?: { received: number; given?: number } | null;
-  /** Endorsement count per skill shown on the Skills card; null drops the card. */
+  /** About as the card renders it, line by line; defaults to the summary split on newlines. */
+  aboutCardLines?: string[];
+  /** Recommendations received; null drops the payload. */
+  recommendations?: number | null;
+  /** Endorsement count per skill in the skills details list; null drops the payload. */
   endorsements?: number[] | null;
   capturedAt?: number;
 }
@@ -70,12 +92,23 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
   const profileId = profileIdFor(memberId);
   const slug = p.slug ?? 'jordan-sample-0a1b2c';
   const urn = `urn:li:fsd_profile:${profileId}`;
+  const summaryText = p.summary === undefined ? 'I build reliable systems and mentor new engineers on my team.' : p.summary;
   const image = (segment: string) => ({
     displayImageReference: { vectorImage: { rootUrl: 'https://media.example/', artifacts: [{ fileIdentifyingUrlPathSegment: segment }] } },
   });
   const photo =
     p.photoUploadedAt === null ? undefined : image(`100_100/profile-displayphoto-shrink_100_100/0/${p.photoUploadedAt ?? 1_600_000_000_000}?e=1&t=x`);
   const positions = p.positions ?? [{ title: 'Software Engineer', company: 'Example Corp', startYear: 2018 }];
+  const positionEntity = (x: FakePosition, i: number) => ({
+    $type: 'com.linkedin.voyager.dash.identity.profile.Position',
+    entityUrn: `urn:li:fsd_profilePosition:(${profileId},${i})`,
+    title: x.title,
+    companyName: x.company,
+    ...(x.companyId ? { companyUrn: `urn:li:fsd_company:${x.companyId}` } : {}),
+    ...(x.description ? { description: x.description } : {}),
+    dateRange: { start: { year: x.startYear, month: 1 }, ...(x.endYear ? { end: { year: x.endYear, month: 1 } } : {}) },
+  });
+  const allPositions = [...positions, ...(p.olderPositions ?? [])];
   const strangers = Array.from({ length: p.strangers ?? 0 }, (_, i) => {
     const sid = profileIdFor(900_000_000 + i);
     return [
@@ -107,7 +140,7 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
       firstName: p.firstName ?? 'Jordan',
       lastName: p.lastName ?? 'Sample',
       headline: p.headline ?? 'Software Engineer at Example Corp',
-      summary: p.summary === undefined ? 'I build reliable systems and mentor new engineers on my team.' : p.summary,
+      summary: summaryText,
       premium: p.premium ?? false,
       creator: false,
       influencer: p.influencer ?? false,
@@ -121,15 +154,7 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
     },
     { $type: 'com.linkedin.voyager.dash.common.Geo', entityUrn: 'urn:li:fsd_geo:1', defaultLocalizedName: 'Springfield, United States' },
     { $type: 'com.linkedin.voyager.dash.common.Industry', entityUrn: 'urn:li:fsd_industry:4', name: 'Software Development' },
-    ...positions.map((x, i) => ({
-      $type: 'com.linkedin.voyager.dash.identity.profile.Position',
-      entityUrn: `urn:li:fsd_profilePosition:(${profileId},${i})`,
-      title: x.title,
-      companyName: x.company,
-      ...(x.companyId ? { companyUrn: `urn:li:fsd_company:${x.companyId}` } : {}),
-      ...(x.description ? { description: x.description } : {}),
-      dateRange: { start: { year: x.startYear, month: 1 }, ...(x.endYear ? { end: { year: x.endYear, month: 1 } } : {}) },
-    })),
+    ...positions.map(positionEntity),
     ...Array.from({ length: p.educations ?? 1 }, (_, i) => ({
       $type: 'com.linkedin.voyager.dash.identity.profile.Education',
       entityUrn: `urn:li:fsd_profileEducation:(${profileId},${i})`,
@@ -188,19 +213,23 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
         '\n' +
         postTimes.map((t, i) => `${(100 + i).toString(16)}:{"urn":"urn:li:activity:${postIdAt(t)}"}`).join('\n');
 
-  const first = p.firstName ?? 'Jordan';
+  const aboutLines = p.aboutCardLines ?? (summaryText ? summaryText.split('\n') : []);
   const aboveActivityCard =
-    p.featured === null ? undefined : rsc(['About', 'I build reliable systems.', ...(p.featured ? ['Featured', 'How we cut checkout latency', 'Article'] : [])]);
-  const recs = p.recommendations ?? { received: 0 };
-  const recommendationsCard =
+    p.featured === null
+      ? undefined
+      : [rsc(['About']), ...(aboutLines.length ? [rscLines(aboutLines)] : []), ...(p.featured ? [rsc(['Featured', 'How we cut checkout latency', 'Article'])] : [])].join('\n');
+  const skillCount = p.skillsTotal ?? p.skills ?? 3;
+  const recommendations =
     p.recommendations === null
       ? undefined
-      : rsc([
-          ...(recs.received || recs.given ? ['Recommendations'] : []),
-          ...Array.from({ length: recs.received }, (_, i) => [`Engineering Manager ${i}`, `March ${i + 1}, 2024, Casey managed ${first} directly`, 'Great engineer.']).flat(),
-          ...Array.from({ length: recs.given ?? 0 }, (_, i) => [`Engineer ${i}`, `April ${i + 1}, 2024, ${first} worked with Riley on the same team`, 'Great teammate.']).flat(),
-        ]);
-  const skillsCard =
+      : {
+          data: { paging: { start: 0, count: 100, total: p.recommendations ?? 0 } },
+          included: Array.from({ length: p.recommendations ?? 0 }, (_, i) => ({
+            $type: 'com.linkedin.voyager.dash.identity.profile.Recommendation',
+            entityUrn: `urn:li:fsd_recommendation:(${profileId},${i})`,
+          })),
+        };
+  const skillsDetails =
     p.endorsements === null ? undefined : rsc((p.endorsements ?? []).flatMap((n, i) => [`Skill ${i}`, `${n} endorsement${n === 1 ? '' : 's'}`]));
 
   const connections = p.connections === undefined ? '500+ connections' : p.connections;
@@ -216,8 +245,24 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
       about,
       activity,
       aboveActivityCard,
-      recommendationsCard,
-      skillsCard,
+      positionGroups: [
+        {
+          data: { paging: { start: 0, count: 50, total: allPositions.length } },
+          included: allPositions.map(positionEntity),
+        },
+      ],
+      skills: {
+        data: { paging: { start: 0, count: 100, total: skillCount } },
+        included: Array.from({ length: skillCount }, (_, i) => ({
+          $type: 'com.linkedin.voyager.dash.identity.profile.Skill',
+          entityUrn: `urn:li:fsd_skill:(${profileId},${i})`,
+          name: `Skill ${i}`,
+        })),
+      },
+      skillsDetails,
+      recommendations,
+      ...(p.commentTimes ? { recentCommentIds: p.commentTimes.map(postIdAt) } : {}),
+      ...(p.reactedPostTimes ? { recentReactedPostIds: p.reactedPostTimes.map(postIdAt) } : {}),
       profilePageCounts: connections ? [connections] : [],
     },
     errors: {},

@@ -31,7 +31,7 @@ const STRONG: FakeProfile = {
   verifications: [['Identity', 'Verified by LinkedIn in April 2026']],
   postTimes: [NOW - 10 * DAY],
   featured: true,
-  recommendations: { received: 2 },
+  recommendations: 2,
   endorsements: [6, 2],
 };
 
@@ -119,7 +119,9 @@ describe('auditProfile', () => {
 
   test('About paragraphs count even when the API has run them together', () => {
     const joined = 'I build payment systems that stay up on the busiest day of the year.I have led teams through two platform migrations. '.repeat(3);
-    expect(status(audit({ ...STRONG, summary: joined }), 'about.paragraphs')).toBe('pass');
+    // The card's lines are used when it loaded; without it, "year.I" reads as a break.
+    expect(status(audit({ ...STRONG, summary: joined, aboutCardLines: joined.split('.I ') }), 'about.paragraphs')).toBe('pass');
+    expect(status(audit({ ...STRONG, summary: joined, featured: null }), 'about.paragraphs')).toBe('pass');
     expect(status(audit({ ...STRONG, summary: 'I build payment systems that stay up. '.repeat(10) }), 'about.paragraphs')).toBe('improve');
   });
 
@@ -137,8 +139,8 @@ describe('auditProfile', () => {
   });
 
   test('recommendations or endorsements, either one, pass the bonus', () => {
-    expect(status(audit({ ...STRONG, recommendations: { received: 0, given: 3 }, endorsements: [] }), 'extras.recommendations')).toBe('improve');
-    expect(status(audit({ ...STRONG, recommendations: { received: 0 }, endorsements: [1] }), 'extras.recommendations')).toBe('pass');
+    expect(status(audit({ ...STRONG, recommendations: 0, endorsements: [] }), 'extras.recommendations')).toBe('improve');
+    expect(status(audit({ ...STRONG, recommendations: 0, endorsements: [1] }), 'extras.recommendations')).toBe('pass');
     expect(status(audit({ ...STRONG, recommendations: null }), 'extras.recommendations')).toBe('not_checked');
   });
 
@@ -148,8 +150,31 @@ describe('auditProfile', () => {
     expect(r.level).toBe('strong');
   });
 
-  test('activity must be within 30 days', () => {
+  test('activity must be within 30 days; comments and reactions count', () => {
     expect(status(audit({ ...STRONG, postTimes: [NOW - 45 * DAY] }), 'activity.recent')).toBe('improve');
+    expect(status(audit({ ...STRONG, postTimes: [], commentTimes: [NOW - 3 * DAY] }), 'activity.recent')).toBe('pass');
+    expect(status(audit({ ...STRONG, postTimes: [NOW - 45 * DAY], commentTimes: [NOW - 60 * DAY], reactedPostTimes: [NOW - 5 * DAY] }), 'activity.recent')).toBe('pass');
+    expect(status(audit({ ...STRONG, postTimes: [], commentTimes: [], reactedPostTimes: [] }), 'activity.recent')).toBe('improve');
+  });
+
+  test('a failed comments lookup leaves activity not checked', () => {
+    const r = audit({ ...STRONG, postTimes: [NOW - 45 * DAY] }, (s) => (s.errors.recentCommentIds = 'HTTP 429'));
+    expect(status(r, 'activity.recent')).toBe('not_checked');
+  });
+
+  test('roles past the first 10 companies are checked too', () => {
+    const old = { title: 'Junior Analyst', company: 'Old Co', startYear: 2008, endYear: 2010 };
+    const r = audit({ ...STRONG, olderPositions: [old] });
+    expect(status(r, 'experience.descriptions')).toBe('improve');
+    expect(r.findings.find((f) => f.id === 'experience.descriptions')?.detail).toContain('Junior Analyst');
+  });
+
+  test('About lines come from the card when the API text lost its breaks', () => {
+    const flat = 'I build payment systems. I lead teams. I mentor engineers. I care about reliability. I cut latency by 40%.';
+    const lines = ['I build payment systems.', 'I lead teams.', 'I mentor engineers.', 'I care about reliability.', 'I cut latency by 40%.'];
+    // Flat text: the number sits in the opening 300 characters, so it passes either way;
+    // with the card's lines it's on line 5, past the first three.
+    expect(status(audit({ ...STRONG, summary: flat, aboutCardLines: lines }), 'about.metrics_up_front')).toBe('improve');
   });
 
   test('an old photo is a suggestion', () => {

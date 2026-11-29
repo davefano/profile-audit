@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { captureProfile, estimateJoinedAt, extractProfileFacts, memberIdFromProfileId, parseAbout, parseCountText, parseMutual, postTimestampMs, rscTexts } from '../src/linkedin';
+import { captureProfile, commentIds, estimateJoinedAt, extractProfileFacts, memberIdFromProfileId, parseAbout, parseCountText, parseMutual, postTimestampMs, rscTexts } from '../src/linkedin';
 import { fakeSnapshot, postIdAt, profileIdFor } from './fixtures';
 
 const NOW = Date.UTC(2026, 10, 17);
@@ -72,7 +72,7 @@ describe('extractProfileFacts', () => {
     expect(f.connections).toEqual({ count: 500, capped: true });
     expect(f.followers).toBe(300);
     expect(f.joined?.source).toBe('about');
-    expect(f.activity).toEqual({ postCount: 2, newestAt: Date.UTC(2026, 9, 1), oldestAt: Date.UTC(2026, 5, 1) });
+    expect(f.activity).toEqual({ postCount: 2, newestAt: Date.UTC(2026, 9, 1), oldestAt: Date.UTC(2026, 5, 1), newestCommentAt: null, newestReactedPostAt: null });
   });
 
   test('reads role descriptions, the banner, and optional sections', () => {
@@ -90,10 +90,26 @@ describe('extractProfileFacts', () => {
   });
 
   test('reads Featured, received recommendations and endorsements from the profile cards', () => {
-    const f = extractProfileFacts(fakeSnapshot({ featured: true, recommendations: { received: 2, given: 3 }, endorsements: [6, 2, 1] }), NOW);
+    const f = extractProfileFacts(fakeSnapshot({ featured: true, recommendations: 2, endorsements: [6, 2, 1] }), NOW);
     expect(f).toMatchObject({ featured: true, recommendationsReceived: 2, endorsements: 9 });
     const none = extractProfileFacts(fakeSnapshot({ featured: null, recommendations: null, endorsements: null }), NOW);
     expect(none).toMatchObject({ featured: null, recommendationsReceived: null, endorsements: null });
+  });
+
+  test('takes every role from the paged Experience list, past the first 10 companies', () => {
+    const f = extractProfileFacts(fakeSnapshot({ olderPositions: [{ title: 'Analyst', company: 'Old Co', startYear: 2008, endYear: 2010 }] }), NOW);
+    expect(f.positions.map((p) => p.title)).toEqual(['Software Engineer', 'Analyst']);
+  });
+
+  test('reads About lines from the card, keeping blank lines between paragraphs', () => {
+    const f = extractProfileFacts(fakeSnapshot({ summary: 'One.Two.', aboutCardLines: ['One.', '', 'Two.'] }), NOW);
+    expect(f.summaryLines).toEqual(['One.', '', 'Two.']);
+    // When the API text keeps its breaks, it's used as is.
+    expect(extractProfileFacts(fakeSnapshot({ summary: 'One.\nTwo.' }), NOW).summaryLines).toEqual(['One.', 'Two.']);
+  });
+
+  test('commentIds reads comment IDs, not the posts they belong to', () => {
+    expect(commentIds('urn:li:comment:(activity:7000000000000000001,7000000000000000002) urn:li:activity:7000000000000000003')).toEqual(['7000000000000000002']);
   });
 
   test('skips Position entities that are bare references', () => {
@@ -152,8 +168,12 @@ test('captureProfile makes the expected requests and assembles a snapshot', asyn
     if (url.includes('ProfileVerificationDetailsDialog')) return new Response(p.about);
     if (url.includes('profileCardsActivity')) return new Response(p.activity);
     if (url.includes('profileCardsAboveActivity')) return new Response(p.aboveActivityCard);
-    if (url.includes('profileCardsBelowActivityPart2')) return new Response(p.recommendationsCard);
-    if (url.includes('profileCardsBelowActivityPart7')) return new Response(p.skillsCard);
+    if (url.includes('profilePositionGroups')) return json(p.positionGroups![0]);
+    if (url.includes('profileSkills')) return json(p.skills);
+    if (url.includes('pagers.profile.details.skills')) return new Response(p.skillsDetails);
+    if (url.includes('dash/recommendations')) return json(p.recommendations);
+    // The posts are stale, so the capture looks at comments; a recent one there stops it before reactions.
+    if (url.includes('/recent-activity/comments/')) return new Response(`<code>urn:li:comment:(activity:7000000000000000000,${postIdAt(Date.now() - 86_400_000)})</code>`);
     if (url.startsWith('/in/'))
       return new Response(
         // Real markup splits the number from the word.
@@ -162,10 +182,13 @@ test('captureProfile makes the expected requests and assembles a snapshot', asyn
     return new Response('nope', { status: 404 });
   }) as typeof fetch;
 
-  const snap = await captureProfile('jordan-sample-0a1b2c', { fetch: fakeFetch, csrf: 'ajax:test' });
+  const snap = await captureProfile('jordan-sample-0a1b2c', { fetch: fakeFetch, csrf: 'ajax:test', pauseMs: 0 });
   expect(snap.errors).toEqual({});
   expect(snap.profileId).toBe(fixture.profileId);
   expect(snap.payloads.profilePageCounts).toEqual(['300 followers', '500+ connections']);
-  expect(calls).toHaveLength(9);
-  expect(extractProfileFacts(snap, NOW).memberId).toBe(700_000_001);
+  expect(calls).toHaveLength(12);
+  expect(calls.some((c) => c.includes('/recent-activity/reactions/'))).toBe(false);
+  const f = extractProfileFacts(snap, NOW);
+  expect(f.memberId).toBe(700_000_001);
+  expect(f.activity?.newestCommentAt).toBeGreaterThan(Date.now() - 2 * 86_400_000);
 });

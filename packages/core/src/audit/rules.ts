@@ -31,21 +31,18 @@ const BULLET_LINE = /^\s*(?:[•·▪‣◦●○■□✓✔➤►→*+]|[-–�
 const hasBullets = (text: string | null) => (text ?? '').split('\n').filter((l) => BULLET_LINE.test(l)).length >= 2;
 
 /**
- * The About section's lines. LinkedIn's profile API drops the line breaks from
- * the summary ("…and technology.I increased…"; role descriptions keep theirs),
- * so a sentence end followed straight by a capital letter counts as a break too.
+ * The About section's non-empty lines. The reader's `summaryLines` keeps
+ * LinkedIn's line breaks; when it couldn't, a sentence end followed straight by
+ * a capital letter ("…and technology.I increased…") counts as a break.
  */
-export function aboutLines(summary: string): string[] {
-  return summary
-    .replace(/([.!?])(?=\p{Lu})/gu, '$1\n')
-    .split(/\n+/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+export function aboutLines(f: Pick<ProfileFacts, 'summary' | 'summaryLines'>): string[] {
+  const lines = f.summaryLines ?? (f.summary ?? '').replace(/([.!?])(?=\p{Lu})/gu, '$1\n').split('\n');
+  return lines.map((l) => l.trim()).filter(Boolean);
 }
 
 /** The first lines of the About section, as far as shows before "see more". */
-export function aboutOpening(summary: string): string {
-  return aboutLines(summary).slice(0, 3).join('\n').slice(0, ABOUT_OPENING);
+export function aboutOpening(f: Pick<ProfileFacts, 'summary' | 'summaryLines'>): string {
+  return aboutLines(f).slice(0, 3).join('\n').slice(0, ABOUT_OPENING);
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -229,7 +226,7 @@ export const RULES: Rule[] = [
     check: (f) => {
       const s = f.summary?.trim();
       if (!s) return null;
-      return /\d/.test(aboutOpening(s))
+      return /\d/.test(aboutOpening(f))
         ? pass('Your About section has numbers in its opening lines, before "see more".')
         : improve(
             'The opening lines of your About section, before "see more", have no numbers.',
@@ -246,7 +243,7 @@ export const RULES: Rule[] = [
     check: (f) => {
       const s = f.summary?.trim() ?? '';
       if (s.length < ABOUT_OPENING) return null;
-      return aboutLines(s).length > 1
+      return aboutLines(f).length > 1
         ? pass('Your About section is broken into short paragraphs.')
         : improve('Your About section is one block of text.', 'Break it into short paragraphs or a list so it reads on a phone.');
     },
@@ -384,13 +381,20 @@ export const RULES: Rule[] = [
     title: `Active in the last ${ACTIVITY_DAYS} days`,
     needs: ['activity'],
     check: (f, now) => {
-      const newest = f.activity!.newestAt;
-      const tip = 'Post, comment or react at least a few times a month. You don\'t have to write posts; comments count.';
-      if (!newest) return improve('No activity shows on your profile.', tip);
-      const days = Math.max(0, Math.floor((now - newest) / DAY));
-      return days > ACTIVITY_DAYS
-        ? improve(`Your latest activity is ${plural(days, 'day')} old.`, tip)
-        : pass(`Your latest activity is ${days ? `${plural(days, 'day')} old` : 'from today'}.`);
+      const a = f.activity!;
+      const tip = 'Post, comment or react at least a few times a month. You don\'t have to write posts; comments and reactions count.';
+      const ago = (at: number) => Math.max(0, Math.floor((now - at) / DAY));
+      const when = (at: number) => (ago(at) ? `${plural(ago(at), 'day')} ago` : 'today');
+      // A reaction came after the post it reacts to, so that post's date bounds it.
+      const recent = [
+        a.newestAt && { at: a.newestAt, what: `You posted ${when(a.newestAt)}.` },
+        a.newestCommentAt && { at: a.newestCommentAt, what: `You commented ${when(a.newestCommentAt)}.` },
+        a.newestReactedPostAt && { at: a.newestReactedPostAt, what: `You reacted to a post from ${when(a.newestReactedPostAt)}.` },
+      ].filter((x): x is { at: number; what: string } => !!x && ago(x.at) <= ACTIVITY_DAYS);
+      if (recent.length) return pass(recent.sort((x, y) => y.at - x.at)[0]!.what);
+      return a.newestAt
+        ? improve(`Your latest post is ${plural(ago(a.newestAt), 'day')} old, with no comments or reactions since.`, tip)
+        : improve('No posts, comments or reactions show on your profile.', tip);
     },
   },
 

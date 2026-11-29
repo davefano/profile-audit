@@ -20,6 +20,23 @@ export const endpoints = {
   /** Server-rendered profile page; we only keep its connection/follower count text. */
   profilePage: (slug: string) => `/in/${encodeURIComponent(slug)}/`,
 
+  /** Every role, grouped by company. The full profile includes only the first 10 groups. */
+  positionGroups: (profileId: string, start = 0, count = 50) =>
+    `/voyager/api/identity/dash/profilePositionGroups?q=viewee&profileUrn=${encodeURIComponent(`urn:li:fsd_profile:${profileId}`)}` +
+    `&decorationId=com.linkedin.voyager.dash.deco.identity.profile.FullProfilePositionGroup-61&start=${start}&count=${count}`,
+
+  /** Every skill's name. The full profile includes only the first 20. */
+  skills: (profileId: string, start = 0, count = 100) =>
+    `/voyager/api/identity/dash/profileSkills?q=viewee&profileUrn=${encodeURIComponent(`urn:li:fsd_profile:${profileId}`)}&start=${start}&count=${count}`,
+
+  /** Recommendations the member received and shows; `paging.total` counts them. */
+  recommendationsReceived: (profileId: string) =>
+    `/voyager/api/identity/dash/recommendations?q=received&profileUrn=${encodeURIComponent(`urn:li:fsd_profile:${profileId}`)}` +
+    '&recommendationStatuses=List(VISIBLE)&start=0&count=100',
+
+  /** A recent-activity tab, server-rendered. Large (10–30 MB): fetched only when needed. */
+  recentActivity: (slug: string, tab: 'comments' | 'reactions') => `/in/${encodeURIComponent(slug)}/recent-activity/${tab}/`,
+
 };
 
 const ABOUT_SCREEN = 'com.linkedin.sdui.flagshipnav.trustverifications.ProfileVerificationDetailsDialog';
@@ -48,18 +65,12 @@ export function aboutRequest(profileId: string, slug: string) {
   };
 }
 
-/**
- * Profile cards, each a server-rendered component. The parts below Activity
- * hold fixed section types: Part2 is Recommendations, Part7 is Skills with
- * their endorsement counts (checked on two profiles, 2026-11-26).
- */
+/** Profile cards, each a server-rendered component. */
 export const PROFILE_CARDS = {
   /** Recent post IDs (which encode timestamps) and the follower count. */
   activity: 'profileCardsActivity',
-  /** About and Featured. */
+  /** About, with its line breaks, and Featured. */
   aboveActivity: 'profileCardsAboveActivity',
-  recommendations: 'profileCardsBelowActivityPart2',
-  skills: 'profileCardsBelowActivityPart7',
 } as const;
 
 export function profileCardRequest(card: keyof typeof PROFILE_CARDS, slug: string) {
@@ -74,6 +85,32 @@ export function profileCardRequest(card: keyof typeof PROFILE_CARDS, slug: strin
         requestMetadata: { $type: 'proto.sdui.common.RequestMetadata' },
         screenId: 'com.linkedin.sdui.flagshipnav.home.Home',
         knownTemplateIds: [],
+      },
+    },
+  };
+}
+
+const SKILLS_PAGER = 'com.linkedin.sdui.pagers.profile.details.skills';
+
+/** The skills details list, every skill with its endorsement count, in one page. */
+export function skillsDetailsRequest(slug: string, profileId: string, count = 100) {
+  const args = {
+    $type: 'proto.sdui.actions.requests.RequestedArguments',
+    requestedStateKeys: [],
+    payload: { vanityName: slug, profileId, start: 0, count, filter: 'ProfileSkillCategory_ALL' },
+    requestMetadata: { $type: 'proto.sdui.common.RequestMetadata' },
+  };
+  return {
+    url: `/flagship-web/rsc-action/actions/pagination?sduiid=${SKILLS_PAGER}`,
+    body: {
+      pagerId: SKILLS_PAGER,
+      clientArguments: { ...args, states: [], screenId: 'com.linkedin.sdui.flagshipnav.profile.ProfileSkillDetails', knownTemplateIds: [] },
+      paginationRequest: {
+        $type: 'proto.sdui.actions.requests.PaginationRequest',
+        pagerId: SKILLS_PAGER,
+        trigger: { $case: 'itemDistanceTrigger', itemDistanceTrigger: { $type: 'proto.sdui.actions.requests.ItemDistanceTrigger', preloadDistance: 3, preloadLength: 250 } },
+        retryCount: 2,
+        requestedArguments: args,
       },
     },
   };

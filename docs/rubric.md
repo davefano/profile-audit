@@ -22,7 +22,7 @@ The score is the passed weight over the checked weight of these rules.
 | `experience.bullets` | Every described role is written as bullet points | 2 |
 | `experience.company_pages` | Every role links to a company page, so its logo shows | 2 |
 | `network.connections` | 500 or more connections | 2 |
-| `activity.recent` | Some activity in the last 30 days | 2 |
+| `activity.recent` | A post, comment or reaction in the last 30 days | 2 |
 | `skills.count` | 30 or more skills, so the profile is findable | 2 |
 
 Smaller checks that round these out, weight 1 unless noted: location,

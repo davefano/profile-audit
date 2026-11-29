@@ -1,23 +1,34 @@
 // Captures a RawSnapshot (the raw payloads) for one profile. Signed in, so it
-// must run in a www.linkedin.com page context. Makes 9 requests; keep usage to
-// one profile at a time. Turn it into facts with extractProfileFacts().
+// must run in a www.linkedin.com page context. Makes 11 requests, a short pause
+// apart, plus up to 2 large activity pages when posts show no recent activity;
+// keep usage to one profile at a time. Turn it into facts with extractProfileFacts().
 
-import { aboutRequest, endpoints, profileCardRequest } from '../endpoints';
+import { aboutRequest, endpoints, profileCardRequest, skillsDetailsRequest } from '../endpoints';
 import { errorText } from '../errors';
-import { profileIdFromUrn } from '../ids';
+import { postTimestampMs, profileIdFromUrn } from '../ids';
 import { sessionFrom, type ReaderOptions } from '../session';
-import { parseMutual, resolvedProfile } from './facts';
+import { postIds } from '../rsc';
+import { commentIds, parseActivity, parseMutual, resolvedProfile } from './facts';
 import { SNAPSHOT_SCHEMA, type RawSnapshot } from './snapshot';
 
 export interface CaptureOptions extends ReaderOptions {
   /** The Activity card is several MB; skip it when you don't need activity. */
   includeActivity?: boolean;
+  /** Pause between requests, so a capture reads at a human pace. */
+  pauseMs?: number;
 }
+
+/** Comments and reactions are looked up only when no post is this recent. */
+export const RECENT_ACTIVITY_MS = 30 * 86_400_000;
 
 export async function captureProfile(slug: string, opts: CaptureOptions = {}): Promise<RawSnapshot> {
   const s = sessionFrom(opts);
   const snap: RawSnapshot = { schema: SNAPSHOT_SCHEMA, capturedAt: Date.now(), slug, profileId: null, payloads: {}, errors: {} };
+  const pause = opts.pauseMs ?? 400;
+  let first = true;
   const attempt = async <K extends keyof RawSnapshot['payloads']>(key: K, fn: () => Promise<RawSnapshot['payloads'][K]>) => {
+    if (!first && pause) await new Promise((r) => setTimeout(r, pause));
+    first = false;
     try {
       snap.payloads[key] = await fn();
     } catch (e) {
@@ -46,13 +57,33 @@ export async function captureProfile(slug: string, opts: CaptureOptions = {}): P
     const profileId = snap.profileId;
     await attempt('followingState', () => s.voyager(endpoints.followingState(profileId)));
     await attempt('about', () => s.rsc(aboutRequest(profileId, slug)));
+    await attempt('positionGroups', async () => {
+      const pages: unknown[] = [];
+      for (let start = 0; ; start += 50) {
+        const page = await s.voyager(endpoints.positionGroups(profileId, start, 50));
+        pages.push(page);
+        const total = (page as { data?: { paging?: { total?: number } } })?.data?.paging?.total ?? 0;
+        if (start + 50 >= total || pages.length >= 4) return pages;
+      }
+    });
+    await attempt('skills', () => s.voyager(endpoints.skills(profileId)));
+    await attempt('skillsDetails', () => s.rsc(skillsDetailsRequest(slug, profileId)));
+    await attempt('recommendations', () => s.voyager(endpoints.recommendationsReceived(profileId)));
   } else {
-    snap.errors.followingState = snap.errors.about = 'no profileId';
+    for (const k of ['followingState', 'about', 'positionGroups', 'skills', 'skillsDetails', 'recommendations'] as const) snap.errors[k] = 'no profileId';
   }
-  if (opts.includeActivity !== false) await attempt('activity', () => s.rsc(profileCardRequest('activity', slug)));
   await attempt('aboveActivityCard', () => s.rsc(profileCardRequest('aboveActivity', slug)));
-  await attempt('recommendationsCard', () => s.rsc(profileCardRequest('recommendations', slug)));
-  await attempt('skillsCard', () => s.rsc(profileCardRequest('skills', slug)));
+  if (opts.includeActivity !== false) {
+    await attempt('activity', () => s.rsc(profileCardRequest('activity', slug)));
+    // The Activity card shows posts only. A member who comments or reacts
+    // without posting is active too, so look there when posts are stale.
+    const recent = (at: number | null | undefined) => !!at && snap.capturedAt - at <= RECENT_ACTIVITY_MS;
+    if (snap.payloads.activity != null && !recent(parseActivity(snap.payloads.activity).newestAt)) {
+      await attempt('recentCommentIds', async () => commentIds(await s.html(endpoints.recentActivity(slug, 'comments'))));
+      const newestComment = Math.max(0, ...(snap.payloads.recentCommentIds ?? []).map(postTimestampMs));
+      if (!recent(newestComment)) await attempt('recentReactedPostIds', async () => postIds(await s.html(endpoints.recentActivity(slug, 'reactions'))));
+    }
+  }
 
   return snap;
 }
