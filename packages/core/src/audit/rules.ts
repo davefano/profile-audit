@@ -59,6 +59,12 @@ export function looksAutoSlug(slug: string): boolean {
   return /-(?=[0-9a-f]*\d)[0-9a-f]{6,}$/i.test(slug) || /-\d{5,}$/.test(slug);
 }
 
+/** "4 posts and an article", or "at least 1 item" when nothing is labelled. */
+function featuredSummary(fe: { items: number; types: Record<string, number> }): string {
+  const parts = Object.entries(fe.types).map(([t, n]) => plural(n, t.toLowerCase()));
+  return parts.length ? parts.join(', ') : plural(fe.items, 'item');
+}
+
 const pass = (detail: string): Check => ({ pass: true, detail });
 const improve = (detail: string, tip: string): Check => ({ pass: false, detail, tip });
 
@@ -469,8 +475,8 @@ export const RULES: Rule[] = [
     title: 'Featured content',
     needs: ['featured'],
     check: (f) =>
-      f.featured
-        ? pass('You have a Featured section.')
+      f.featured!.items
+        ? pass(`You feature ${featuredSummary(f.featured!)}.`)
         : improve('There is no Featured section.', 'Feature an article, a post, a talk or a project link at the top of your profile; it shows your work instead of describing it.'),
   },
 ];

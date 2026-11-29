@@ -147,6 +147,16 @@ main { padding: 20px var(--gutter) 24px; overflow-x: hidden; }
 .col .str { font-size: 12px; color: var(--text3); padding-top: 2px; white-space: nowrap; }
 .col p.none { font-size: 13px; color: var(--text3); padding: var(--row-pad) 0; }
 
+/* what's on the profile: label over value, three across */
+.facts {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 4px 0 0;
+  padding-block: 12px; border-top: 1px dotted var(--line2); border-bottom: 1px dotted var(--line2);
+}
+.fact { min-width: 0; }
+.fact dt { font-size: 12px; color: var(--text3); }
+.fact dd { margin: 1px 0 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.fact dd small { display: block; font-weight: 400; font-size: 12px; color: var(--text3); }
+
 /* not checked, about this read */
 .nc { font-size: 13px; color: var(--text2); text-wrap: pretty; }
 .nc .mk { color: var(--text3); margin-right: 6px; }
@@ -234,7 +244,7 @@ canvas.pxav { width: 100%; height: 100%; border-radius: var(--radius); }
 .rule { height: 6px; background: repeating-conic-gradient(var(--line2) 0 25%, transparent 0 50%) 0 0 / 4px 4px; }
 
 @media (max-width: 359px) {
-  .pals { grid-template-columns: minmax(0, 1fr); }
+  .pals, .facts { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (prefers-reduced-motion: reduce) {

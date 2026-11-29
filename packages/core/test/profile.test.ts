@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { captureProfile, commentIds, estimateJoinedAt, extractProfileFacts, memberIdFromProfileId, parseAbout, parseCountText, parseMutual, postTimestampMs, rscTexts } from '../src/linkedin';
+import { captureProfile, commentIds, contactLabels, estimateJoinedAt, parseFeatured, parseTopCard, extractProfileFacts, memberIdFromProfileId, parseAbout, parseCountText, parseMutual, postTimestampMs, rscTexts } from '../src/linkedin';
 import { fakeSnapshot, postIdAt, profileIdFor } from './fixtures';
 
 const NOW = Date.UTC(2026, 10, 17);
@@ -65,7 +65,7 @@ describe('extractProfileFacts', () => {
     expect(f.geoName).toBe('Springfield, United States');
     expect(f.industry).toBe('Software Development');
     expect(f.positions).toEqual([
-      { title: 'Software Engineer', company: 'Example Corp', companyId: null, description: null, location: null, employmentType: null, start: { year: 2018, month: 1 }, end: null },
+      { title: 'Software Engineer', company: 'Example Corp', companyId: null, description: null, location: null, employmentType: null, start: { year: 2018, month: 1 }, end: null, media: 0 },
     ]);
     expect(f.photo).toEqual({ present: true, uploadedAt: 1_600_000_000_000 });
     expect(f.background).toEqual({ present: false, uploadedAt: null });
@@ -91,7 +91,7 @@ describe('extractProfileFacts', () => {
 
   test('reads Featured, received recommendations and endorsements from the profile cards', () => {
     const f = extractProfileFacts(fakeSnapshot({ featured: true, recommendations: 2, endorsements: [6, 2, 1] }), NOW);
-    expect(f).toMatchObject({ featured: true, recommendationsReceived: 2, endorsements: 9 });
+    expect(f).toMatchObject({ featured: { items: 1, types: { Article: 1 } }, recommendationsReceived: 2, endorsements: 9 });
     const none = extractProfileFacts(fakeSnapshot({ featured: null, recommendations: null, endorsements: null }), NOW);
     expect(none).toMatchObject({ featured: null, recommendationsReceived: null, endorsements: null });
   });
@@ -106,6 +106,25 @@ describe('extractProfileFacts', () => {
     expect(f.summaryLines).toEqual(['One.', '', 'Two.']);
     // When the API text keeps its breaks, it's used as is.
     expect(extractProfileFacts(fakeSnapshot({ summary: 'One.\nTwo.' }), NOW).summaryLines).toEqual(['One.', 'Two.']);
+  });
+
+  test('parseFeatured counts labelled items and featured posts, at least one when the heading shows', () => {
+    const post = (id: string) => `9:{"urn":"urn:li:activity:${id}"}`;
+    const card = ['0:["$","p",null,{"children":["About"]}]', '1:["$","p",null,{"children":["Featured"]}]', '2:["$","p",null,{"children":["Post"]}]', post('7000000000000000001'), post('7000000000000000002')].join('\n');
+    expect(parseFeatured(card)).toEqual({ items: 2, types: { Post: 1 } });
+    expect(parseFeatured('1:["$","p",null,{"children":["Featured"]}]')).toEqual({ items: 1, types: {} });
+    expect(parseFeatured('0:["$","p",null,{"children":["About"]}]')).toEqual({ items: 0, types: {} });
+  });
+
+  test('contactLabels keeps the labels and drops the values', () => {
+    const rsc = ['Jordan’s profile', 'linkedin.com/in/jordan', 'Website', 'jordan.example', 'Email', 'jordan@example.com'].map((t, i) => `${i}:["$","p",null,{"children":["${t}"]}]`).join('\n');
+    expect(contactLabels(rsc)).toEqual(['Website', 'Email']);
+  });
+
+  test('parseTopCard finds the custom button and Open to Work', () => {
+    expect(parseTopCard('<a href="x"><span><span>View my newsletter</span></span></a><p>Open to work · Recruiters only</p>')).toEqual({ customButton: 'View my newsletter', openToWork: true });
+    // The "Open to" menu lists "Open to work" as an option; that alone isn't the status.
+    expect(parseTopCard('<button>Open to work</button>')).toEqual({ customButton: null, openToWork: false });
   });
 
   test('commentIds reads comment IDs, not the posts they belong to', () => {
@@ -172,6 +191,7 @@ test('captureProfile makes the expected requests and assembles a snapshot', asyn
     if (url.includes('profileSkills')) return json(p.skills);
     if (url.includes('pagers.profile.details.skills')) return new Response(p.skillsDetails);
     if (url.includes('dash/recommendations')) return json(p.recommendations);
+    if (url.includes('ProfileContactDetailsOverlay')) return new Response('0:["$","p",null,{"children":["Website"]}]\n1:["$","p",null,{"children":["jordan.example"]}]');
     // The posts are stale, so the capture looks at comments; a recent one there stops it before reactions.
     if (url.includes('/recent-activity/comments/')) return new Response(`<code>urn:li:comment:(activity:7000000000000000000,${postIdAt(Date.now() - 86_400_000)})</code>`);
     if (url.startsWith('/in/'))
@@ -186,7 +206,9 @@ test('captureProfile makes the expected requests and assembles a snapshot', asyn
   expect(snap.errors).toEqual({});
   expect(snap.profileId).toBe(fixture.profileId);
   expect(snap.payloads.profilePageCounts).toEqual(['300 followers', '500+ connections']);
-  expect(calls).toHaveLength(12);
+  expect(calls).toHaveLength(13);
+  expect(snap.payloads.contactFields).toEqual(['Website']);
+  expect(snap.payloads.profilePageTopCard).toEqual({ customButton: null, openToWork: false });
   expect(calls.some((c) => c.includes('/recent-activity/reactions/'))).toBe(false);
   const f = extractProfileFacts(snap, NOW);
   expect(f.memberId).toBe(700_000_001);

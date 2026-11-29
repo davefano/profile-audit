@@ -44,7 +44,7 @@ async function ask<K extends keyof LinkedInMessages>(tabId: number, msg: LinkedI
 }
 
 export const linkedin = {
-  /** A profile's facts, read in a signed-in LinkedIn tab (about 6 requests). */
+  /** A profile's facts, read in a signed-in LinkedIn tab (about 12 requests, ~10 s). */
   async profile(slug: string, opts: { tab: LinkedInTab | null; includeActivity?: boolean }): Promise<ProfileResult> {
     if (!opts.tab?.signedInReachable) throw new CodedError('capture_failed', 'Open this profile on www.linkedin.com to audit it.');
     const r = await ask<'LI_PROFILE'>(opts.tab.tabId, { type: 'LI_PROFILE', slug, includeActivity: opts.includeActivity });

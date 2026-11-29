@@ -37,7 +37,7 @@ const MARKUP = `
       <div class="skel-lvl"><div class="skel tg"></div><div class="skel-lines"><div class="skel head w70"></div><div class="skel w90"></div></div></div>
       <div class="skel-bal"><div class="skel w40"></div><div class="skel gauge"></div><div class="skel w40"></div><div class="skel gauge"></div></div>
       <div class="skel-list"><div class="skel w90"></div><div class="skel w70"></div><div class="skel w90"></div></div>
-      <p class="loading-step" role="status">Reading the profile…</p>
+      <p class="loading-step" role="status">Reading the whole profile, about 10 seconds…</p>
     </div>
 
     <div id="state-empty" class="hidden">

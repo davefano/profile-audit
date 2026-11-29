@@ -1,6 +1,7 @@
 // The audit feature: read the profile in the active tab and run the rules on it.
 
 import { auditProfile, type AuditReport } from '@profile-audit/core/audit';
+import type { ProfileFacts } from '@profile-audit/core/linkedin';
 import { activeLinkedInTab, linkedin } from '@/lib/linkedin/client';
 
 export interface AuditResult {
@@ -12,6 +13,35 @@ export interface AuditResult {
   report: AuditReport;
   /** Payloads that failed to load; their rules show as "not checked". */
   errors: Record<string, string>;
+  /** What the profile has, shown beside the findings. */
+  details: ProfileDetails;
+}
+
+/** Counts and settings read from the profile; null where that part didn't load. */
+export interface ProfileDetails {
+  roles: number;
+  roleMedia: number;
+  skills: number;
+  endorsements: number | null;
+  recommendations: number | null;
+  featured: ProfileFacts['featured'];
+  contactFields: string[] | null;
+  customButton: string | null;
+  openToWork: boolean | null;
+}
+
+function details(f: ProfileFacts): ProfileDetails {
+  return {
+    roles: f.positions.length,
+    roleMedia: f.positions.reduce((n, p) => n + p.media, 0),
+    skills: f.skillCount,
+    endorsements: f.endorsements,
+    recommendations: f.recommendationsReceived,
+    featured: f.featured,
+    contactFields: f.contactFields,
+    customButton: f.customButton,
+    openToWork: f.openToWork,
+  };
 }
 
 /** The profile slug in the active tab, or null when the tab isn't a LinkedIn profile. */
@@ -31,5 +61,6 @@ export async function auditActiveProfile(): Promise<AuditResult | null> {
     capturedAt,
     report: auditProfile(facts, capturedAt),
     errors,
+    details: details(facts),
   };
 }

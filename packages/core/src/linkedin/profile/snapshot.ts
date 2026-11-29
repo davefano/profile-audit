@@ -35,6 +35,13 @@ export interface RawSnapshot {
      */
     recentCommentIds?: string[];
     recentReactedPostIds?: string[];
+    /**
+     * Which contact details the member shares ("Website", "Email", …). Only the
+     * labels are kept: the values are personal and never leave the tab.
+     */
+    contactFields?: string[];
+    /** From the profile page's top card: the custom button's label, and whether Open to Work shows. */
+    profilePageTopCard?: { customButton: string | null; openToWork: boolean };
     /** Count phrases found in the profile page HTML, e.g. ["500+ connections"]. */
     profilePageCounts?: string[];
     /**

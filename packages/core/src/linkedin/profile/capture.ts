@@ -1,14 +1,14 @@
 // Captures a RawSnapshot (the raw payloads) for one profile. Signed in, so it
-// must run in a www.linkedin.com page context. Makes 11 requests, a short pause
+// must run in a www.linkedin.com page context. Makes 12 requests, a short pause
 // apart, plus up to 2 large activity pages when posts show no recent activity;
 // keep usage to one profile at a time. Turn it into facts with extractProfileFacts().
 
-import { aboutRequest, endpoints, profileCardRequest, skillsDetailsRequest } from '../endpoints';
+import { aboutRequest, contactInfoRequest, endpoints, profileCardRequest, skillsDetailsRequest } from '../endpoints';
 import { errorText } from '../errors';
 import { postTimestampMs, profileIdFromUrn } from '../ids';
 import { sessionFrom, type ReaderOptions } from '../session';
 import { postIds } from '../rsc';
-import { commentIds, parseActivity, parseMutual, resolvedProfile } from './facts';
+import { commentIds, contactLabels, parseActivity, parseMutual, parseTopCard, resolvedProfile } from './facts';
 import { SNAPSHOT_SCHEMA, type RawSnapshot } from './snapshot';
 
 export interface CaptureOptions extends ReaderOptions {
@@ -50,6 +50,7 @@ export async function captureProfile(slug: string, opts: CaptureOptions = {}): P
     // take the whole run of text and inline tags, then strip the tags.
     const run = />((?:[^<]|<\/?(?:strong|span|b|em)\b[^>]*>){0,800}?\bmutual connections?)/.exec(html)?.[1];
     snap.payloads.profilePageMutualCount = run ? parseMutual(run.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()) : null;
+    snap.payloads.profilePageTopCard = parseTopCard(html);
     return [...new Set([...html.matchAll(re)].map((m) => `${m[1] ?? m[3]} ${m[2] ?? m[4]}`))];
   });
 
@@ -73,6 +74,7 @@ export async function captureProfile(slug: string, opts: CaptureOptions = {}): P
     for (const k of ['followingState', 'about', 'positionGroups', 'skills', 'skillsDetails', 'recommendations'] as const) snap.errors[k] = 'no profileId';
   }
   await attempt('aboveActivityCard', () => s.rsc(profileCardRequest('aboveActivity', slug)));
+  await attempt('contactFields', async () => contactLabels(await s.rsc(contactInfoRequest(slug))));
   if (opts.includeActivity !== false) {
     await attempt('activity', () => s.rsc(profileCardRequest('activity', slug)));
     // The Activity card shows posts only. A member who comments or reacts

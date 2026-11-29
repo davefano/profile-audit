@@ -52,6 +52,23 @@ function balance({ score, level }: AuditReport, passed: number, checked: number)
   return `<div class="bal">${row('Score', `${score}/100`, score / 100, TONE[level])}${row('Rules passed', `${passed} of ${checked}`, passed / checked, 'ok')}</div>`;
 }
 
+/** What the profile has, in the facts grid: counts and settings, not judgments. */
+function profileDetails(d: AuditResult['details']) {
+  const fact = (label: string, value: string, note = '') =>
+    `<div class="fact"><dt>${esc(label)}</dt><dd>${esc(value)}${note ? `<small>${esc(note)}</small>` : ''}</dd></div>`;
+  const known = (n: number | null, one: string) => (n == null ? '—' : plural(n, one));
+  const featured = d.featured == null ? '—' : d.featured.items ? plural(d.featured.items, 'item') : 'None';
+  return `<section class="sec">${heading('On the profile')}<dl class="facts">
+    ${fact('Experience', plural(d.roles, 'role'), d.roleMedia ? `${plural(d.roleMedia, 'media item')}` : '')}
+    ${fact('Skills', String(d.skills), d.endorsements != null ? plural(d.endorsements, 'endorsement') : '')}
+    ${fact('Recommendations', d.recommendations == null ? '—' : String(d.recommendations), 'received')}
+    ${fact('Featured', featured, d.featured ? Object.entries(d.featured.types).map(([t, n]) => plural(n, t.toLowerCase())).join(', ') : '')}
+    ${fact('Contact info', d.contactFields == null ? '—' : d.contactFields.length ? d.contactFields.join(', ') : 'None')}
+    ${fact('Profile button', d.customButton ?? 'None')}
+    ${fact('Open to Work', d.openToWork == null ? '—' : d.openToWork ? 'Shown' : 'Not shown')}
+  </dl></section>`;
+}
+
 function heading(title: string, count?: number | string) {
   return `<h3>${esc(title)}<span class="rule" aria-hidden="true"></span><small>${count ?? ''}</small></h3>`;
 }
@@ -94,6 +111,7 @@ export function renderResult(r: AuditResult): string {
   ${list('improve', 'Suggestions', improve, 'Nothing to improve on the rules that could be checked')}
   ${bonus.length ? list('bonus', 'Bonus', bonus, '', `${bonus.length - bonusLeft.length} of ${bonus.length}`) : ''}
   ${list('pass', 'Looks good', passed, 'No rule passes yet')}
+  ${profileDetails(r.details)}
   ${notCheckedLine(notChecked)}
   ${readNotes(r.errors)}
   <p class="foot"><span>Read ${ago(r.capturedAt)} · rules of thumb, not LinkedIn requirements</span></p>`;

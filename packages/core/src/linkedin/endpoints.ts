@@ -115,3 +115,24 @@ export function skillsDetailsRequest(slug: string, profileId: string, count = 10
     },
   };
 }
+
+const CONTACT_SCREEN = 'com.linkedin.sdui.flagshipnav.profile.ProfileContactDetailsOverlay';
+
+/** The "Contact info" overlay: Website, Email, Phone and the like, label then value. */
+export function contactInfoRequest(slug: string) {
+  return {
+    url: `/flagship-web/rsc-action/actions/navigation?screenId=${CONTACT_SCREEN}&sduiid=${CONTACT_SCREEN}`,
+    body: {
+      clientArguments: {
+        $type: 'proto.sdui.actions.requests.RequestedArguments',
+        requestedStateKeys: [],
+        payload: { vanityName: slug, givenName: '', familyName: '', isVanityNameResolved: true },
+        requestMetadata: { $type: 'proto.sdui.common.RequestMetadata' },
+        states: [],
+        screenId: CONTACT_SCREEN,
+        knownTemplateIds: [],
+      },
+      isModal: true,
+    },
+  };
+}

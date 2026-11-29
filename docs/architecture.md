@@ -71,18 +71,19 @@ the complete-profile test must still pass every rule.
 ### What a capture reads
 
 `captureProfile()` reads the whole profile, one request at a time with a short
-pause between them (11 requests, about 10 seconds):
+pause between them (12 requests, about 10 seconds):
 
 | Request | Gives |
 |---|---|
 | full profile (voyager) | identity, photo, banner, headline, About, education, section totals |
-| position groups (voyager, paged) | every role; the full profile stops at 10 companies |
+| position groups (voyager, paged) | every role and its media count; the full profile stops at 10 companies |
 | skills (voyager) | every skill's name; the full profile stops at 20 |
 | skills details (RSC pager) | each skill's endorsement count |
 | recommendations received (voyager) | how many recommendations others wrote |
-| cards above Activity (RSC) | About with its real line breaks, and Featured |
+| cards above Activity (RSC) | About with its real line breaks, and Featured (items, types) |
+| Contact info overlay (RSC) | which contact details are shared; only the labels are kept |
 | Activity card (RSC) | recent posts and followers |
-| profile page HTML | connection and follower counts |
+| profile page HTML | connection and follower counts, custom button, Open to Work |
 | About-this-member dialog (RSC) | join date, verifications |
 | following state, resolve (voyager) | exact followers, profile ID |
 
@@ -92,9 +93,16 @@ were written) and, if that has nothing recent either, the Reactions tab (the
 reacted-to post's date bounds the reaction). Those pages are 10–30 MB, so only
 their IDs are kept.
 
-RSC cards are UI text in the viewer's language; Featured is found by its
-English heading. Not read yet: open-to-work, the custom button, Services,
-contact info and media attached to roles.
+RSC cards are UI text in the viewer's language; Featured, the contact labels
+and the custom button are found by their English text. Featured link items
+carry no type label, so the item count is a lower bound. Open to Work is read
+from the top card's status line ("Open to work · …", what the member sees on
+their own profile) or the #OPENTOWORK photo frame. Not read yet: Services
+(no example profile with it yet).
+
+The panel shows what was read in an "On the profile" grid. Open to Work,
+contact info, the custom button and role media aren't scored: the rubric
+doesn't judge them yet.
 
 The profile API sometimes drops About's line breaks; `summaryLines` takes the
 card's lines then, and the About rules fall back to reading "sentence.Capital"

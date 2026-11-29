@@ -25,6 +25,8 @@ export interface Position {
   employmentType: string | null;
   start: YearMonth | null;
   end: YearMonth | null;
+  /** Media attached to the role: images, documents, links. */
+  media: number;
 }
 
 export interface Education {
@@ -93,8 +95,18 @@ export interface ProfileFacts {
     newestCommentAt: number | null;
     newestReactedPostAt: number | null;
   } | null;
-  /** Whether the profile has a Featured section. Null when its card didn't load. */
-  featured: boolean | null;
+  /**
+   * The Featured section: items (0 when there is none) and how many of each
+   * labelled type ("Post", "Article", …). Link items carry no label, so `items`
+   * is a lower bound. Null when its card didn't load.
+   */
+  featured: { items: number; types: Record<string, number> } | null;
+  /** Kinds of contact details shared ("Website", "Email", …), never the values. Null when not loaded. */
+  contactFields: string[] | null;
+  /** The top card's custom button ("View my newsletter"), or null. */
+  customButton: string | null;
+  /** Whether Open to Work shows on the top card. Null when the page didn't load. */
+  openToWork: boolean | null;
   /** Recommendations others wrote for this member and show. Null when they didn't load. */
   recommendationsReceived: number | null;
   /** Endorsements summed over every skill. Null when they didn't load. */
@@ -172,6 +184,7 @@ function parsePositions(included: Entity[], pid: string | null): Position[] {
         employmentType: str(byUrn.get(x.employmentTypeUrn)?.name),
         start: ym(x.dateRange?.start),
         end: ym(x.dateRange?.end),
+        media: Number(byUrn.get(x['*profileTreasuryMediaPosition'])?.paging?.total) || 0,
       }))
   );
 }
@@ -286,8 +299,38 @@ export function parseActivity(rsc: string) {
 
 // The profile cards are UI text in the viewer's language; these read the English copy.
 
-/** The cards above Activity show a "Featured" heading when the member has featured items. */
-export const parseFeatured = (rsc: string) => rscTexts(rsc).includes('Featured');
+const FEATURED_TYPES = new Set(['Post', 'Article', 'Newsletter', 'Document', 'Link', 'Image', 'Video', 'Media', 'Event']);
+
+/** The Featured section in the cards above Activity: its heading, then each item, most with a type label. */
+export function parseFeatured(rsc: string): { items: number; types: Record<string, number> } {
+  const texts = rscTexts(rsc);
+  const at = texts.indexOf('Featured');
+  if (at < 0) return { items: 0, types: {} };
+  const types: Record<string, number> = {};
+  for (const t of texts.slice(at + 1)) if (FEATURED_TYPES.has(t)) types[t] = (types[t] ?? 0) + 1;
+  const from = rsc.indexOf('"children":["Featured"]');
+  const posts = new Set([...rsc.slice(from).matchAll(/urn:li:(?:activity|ugcPost|share):(\d{15,20})/g)].map((m) => m[1])).size;
+  const labelled = Object.values(types).reduce((a, b) => a + b, 0);
+  return { items: Math.max(1, labelled, posts), types };
+}
+
+const CONTACT_LABELS = ['Website', 'Websites', 'Email', 'Phone', 'Address', 'Birthday', 'IM', 'Twitter', 'WeChat'];
+
+/** Which contact details the overlay lists: its labels only, never the values beside them. */
+export function contactLabels(rsc: string): string[] {
+  return [...new Set(rscTexts(rsc).filter((t) => CONTACT_LABELS.includes(t)))].map((t) => (t === 'Websites' ? 'Website' : t));
+}
+
+/** The custom button labels LinkedIn offers for the top card. */
+const CUSTOM_BUTTONS = ['Visit my website', 'Book an appointment', 'View my portfolio', 'View my newsletter', 'Visit my blog'];
+
+/** The profile page's top card: its custom button, and the Open to Work status or photo frame. */
+export function parseTopCard(html: string): { customButton: string | null; openToWork: boolean } {
+  return {
+    customButton: CUSTOM_BUTTONS.find((b) => html.includes(`>${b}<`)) ?? null,
+    openToWork: /Open to work · |#OPENTOWORK/.test(html),
+  };
+}
 
 /** Recommendations received: the collection's total, or the entries included. */
 export function parseRecommendationsReceived(json: unknown): number {
@@ -436,6 +479,9 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
         }
       : null,
     featured: snap.payloads.aboveActivityCard != null ? parseFeatured(snap.payloads.aboveActivityCard) : null,
+    contactFields: snap.payloads.contactFields ?? null,
+    customButton: snap.payloads.profilePageTopCard?.customButton ?? null,
+    openToWork: snap.payloads.profilePageTopCard?.openToWork ?? null,
     recommendationsReceived: snap.payloads.recommendations != null ? parseRecommendationsReceived(snap.payloads.recommendations) : null,
     endorsements: snap.payloads.skillsDetails != null ? parseEndorsements(snap.payloads.skillsDetails) : null,
   };
