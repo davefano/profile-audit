@@ -8,6 +8,38 @@
 import type { Career, CareerCompany, CareerRole, MonthIndex } from '@profile-audit/core/career';
 import { esc, plural } from './format';
 
+/* ─────────────────────────────────────────────────────────
+ * ENTRANCE STORYBOARD (the first time a read's Career tab shows)
+ *
+ * Read top-to-bottom. Each value is ms after the tab is drawn.
+ *
+ *     0ms   centre count ticks 0 → years; rings draw outward,
+ *           each one clockwise, a month at a time
+ *   ~900ms  last ring done (the sweep fits RINGS.sweep, any career length)
+ *    950ms  coral "now" dot settles on the outer ring
+ *   1000ms  company callouts, oldest first: leader draws, label fades in
+ *   1150ms  legend fades in
+ *   1250ms  cards below rise 8px and fade in (non-uniform stagger);
+ *           timeline bars grow left to right
+ *  ~1.9s    done
+ *
+ * The panel adds `.enter` to the pane for that one draw; panel.css plays
+ * the keyframes. Resizes and later tab switches draw the end state.
+ * Reduced motion: no movement, no count; the end state shows at once.
+ * ───────────────────────────────────────────────────────── */
+
+export const TIMING = {
+  ringsSweep: 900, //      the rings' total draw, centre to outside
+  ringMax: 45, //          longest gap between two rings starting
+  monthStep: 7, //         gap between the months of one ring
+  nowDot: 950, //          coral "now" settles
+  callouts: 1000, //       first company callout
+  calloutStep: [0, 70, 150, 210], // oldest first, slightly uneven
+  legend: 1150, //         ring legend fades in
+  cards: [1250, 1310, 1360, 1400, 1430, 1450], // tenure, timeline, title changes, every month, record, footer
+  barStep: 28, //          gap between timeline rows growing in
+};
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const f1 = (n: number) => n.toFixed(1);
 const ym = (m: MonthIndex) => `${MONTHS[m % 12]} ${Math.floor(m / 12)}`;
@@ -56,8 +88,11 @@ const nowDot = (x: number, y: number, r = 4) =>
 const t = (x: number, y: number, text: string, opts: { anchor?: 'start' | 'middle' | 'end'; ink?: boolean } = {}) =>
   `<text x="${f1(x)}" y="${f1(y)}"${opts.anchor && opts.anchor !== 'start' ? ` text-anchor="${opts.anchor}"` : ''}${opts.ink ? ' class="ink"' : ''}>${esc(text)}</text>`;
 
-const card = (title: string, note: string, body: string) =>
-  `<section class="card"><div class="h"><h2 class="mono">${esc(title)}</h2><span class="mono dim">${esc(note)}</span></div>${body}</section>`;
+/** `--d`: this element's entrance delay, read by panel.css only while the pane has `.enter`. */
+const delay = (ms: number) => `style="--d:${Math.round(ms)}ms"`;
+
+const card = (title: string, note: string, body: string, enterAt?: number) =>
+  `<section class="card${enterAt != null ? ' rise' : ''}"${enterAt != null ? ` ${delay(enterAt)}` : ''}><div class="h"><h2 class="mono">${esc(title)}</h2><span class="mono dim">${esc(note)}</span></div>${body}</section>`;
 
 /** The current main role, the one coral marks. */
 const isNow = (r: CareerRole) => r.current && r.kind === 'work';
@@ -93,21 +128,25 @@ function rings(c: Career, W: number) {
   };
   const pos = (m: MonthIndex) => pt(rOf(Math.floor(m / 12)), ang((m % 12) + 0.5));
   let out = '';
+  // Each ring starts a little after the one inside it; however many years, the sweep fits TIMING.ringsSweep.
+  const ringGap = Math.min(TIMING.ringMax, (TIMING.ringsSweep - 12 * TIMING.monthStep) / Math.max(1, years - 1));
   for (let y = c.firstYear; y <= Math.floor(c.now / 12); y++) {
     const r = rOf(y);
-    out += `<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" fill="none" stroke="var(--dot0)" stroke-width="${f1(sw * 0.45)}"/>`;
+    const at = (y - c.firstYear) * ringGap;
+    out += `<circle class="guide" ${delay(at)} cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" fill="none" stroke="var(--dot0)" stroke-width="${f1(sw * 0.45)}"/>`;
     for (let mo = 0; mo < 12; mo++) {
       const m = y * 12 + mo;
       if (m > c.now) break;
       const month = c.months[m - c.firstYear * 12]!;
-      if (month.work) out += `<path d="${arc(r, mo)}" fill="none" stroke="var(--ink)" stroke-width="${f1(month.work > 1 ? sw * 1.35 : sw)}"/>`;
-      else if (month.study) out += `<path d="${arc(r, mo)}" fill="none" stroke="var(--dot2)" stroke-width="${f1(sw * 0.8)}"/>`;
+      const draw = `class="arc" pathLength="1" ${delay(at + mo * TIMING.monthStep)}`;
+      if (month.work) out += `<path ${draw} d="${arc(r, mo)}" fill="none" stroke="var(--ink)" stroke-width="${f1(month.work > 1 ? sw * 1.35 : sw)}"/>`;
+      else if (month.study) out += `<path ${draw} d="${arc(r, mo)}" fill="none" stroke="var(--dot2)" stroke-width="${f1(sw * 0.8)}"/>`;
     }
   }
-  if (c.current.some(isNow)) out += nowDot(...pos(c.now), 3.4);
+  if (c.current.some(isNow)) out += `<g class="pop" ${delay(TIMING.nowDot)}>${nowDot(...pos(c.now), 3.4)}</g>`;
 
   const mains = c.companies.filter((co) => co.mainMonths > 0);
-  const starts = (mains.length ? mains : c.companies).slice(-4).map((co) => ({ co, at: pos(co.start) }));
+  const starts = (mains.length ? mains : c.companies).slice(-4).map((co, i) => ({ co, at: pos(co.start), enterAt: TIMING.callouts + TIMING.calloutStep[i]! }));
   const sides: Record<'L' | 'R', typeof starts> = { L: [], R: [] };
   for (const s of starts) sides[s.at[0] < cx ? 'L' : 'R'].push(s);
   for (const [side, list] of Object.entries(sides) as ['L' | 'R', typeof starts][]) {
@@ -116,26 +155,26 @@ function rings(c: Career, W: number) {
     const ys: number[] = [];
     for (const { at } of list) ys.push(Math.max(26, ys.length ? Math.max(at[1], ys[ys.length - 1]! + 34) : at[1]));
     const over = Math.max(0, (ys[ys.length - 1] ?? 0) - (H - 6));
-    list.forEach(({ co, at }, i) => {
+    list.forEach(({ co, at, enterAt }, i) => {
       const ly = Math.max(26, ys[i]! - over);
       const ex = side === 'L' ? 48 : W - 48;
       const lx = side === 'L' ? 0 : W;
       const anchor = side === 'L' ? 'start' : 'end';
-      out += `<circle cx="${f1(at[0])}" cy="${f1(at[1])}" r="2.4" fill="var(--card)" stroke="var(--ink)" stroke-width="1.2"/><path d="M${f1(at[0])} ${f1(at[1])} L${f1(ex)} ${f1(ly)} L${f1(lx)} ${f1(ly)}" fill="none" stroke="var(--ink)" stroke-width="1"/>`;
-      out += t(lx, ly - 15, clip(co.name.split(' ')[0]!, 9), { anchor, ink: true }) + t(lx, ly - 4, String(Math.floor(co.start / 12)), { anchor });
+      out += `<g class="callout" ${delay(enterAt)}><circle cx="${f1(at[0])}" cy="${f1(at[1])}" r="2.4" fill="var(--card)" stroke="var(--ink)" stroke-width="1.2"/><path class="lead" pathLength="1" d="M${f1(at[0])} ${f1(at[1])} L${f1(ex)} ${f1(ly)} L${f1(lx)} ${f1(ly)}" fill="none" stroke="var(--ink)" stroke-width="1"/>`;
+      out += t(lx, ly - 15, clip(co.name.split(' ')[0]!, 9), { anchor, ink: true }) + t(lx, ly - 4, String(Math.floor(co.start / 12)), { anchor }) + '</g>';
     });
   }
   const yrs = Math.floor(c.span / 12);
   const centre =
     c.firstRole != null
-      ? `<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${rmin - 6}" fill="var(--card)"/><text x="${f1(cx)}" y="${f1(cy + 6)}" text-anchor="middle" class="pixel">${yrs}</text>${t(cx, cy + 18, yrs === 1 ? 'year' : 'years', { anchor: 'middle' })}`
+      ? `<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${rmin - 6}" fill="var(--card)"/><text x="${f1(cx)}" y="${f1(cy + 6)}" text-anchor="middle" class="pixel count" data-count="${yrs}">${yrs}</text>${t(cx, cy + 18, yrs === 1 ? 'year' : 'years', { anchor: 'middle' })}`
       : '';
   const label = `${c.firstRole != null ? `${yrs} ${yrs === 1 ? 'year' : 'years'} since the first role. ` : ''}A ring per year from ${c.firstYear}; dark arcs are months in work.`;
   return card(
     'Career',
     `A ring a year · ${c.firstYear} inside`,
     `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${out}${centre}</svg>
-    <div class="legend mono dim"><span><i class="bar"></i>In work</span><span><i class="bar study"></i>Study</span><span><i class="now"></i>Now</span><span><i class="hollow"></i>Company starts</span></div>`,
+    <div class="legend mono dim fade" ${delay(TIMING.legend)}><span><i class="bar"></i>In work</span><span><i class="bar study"></i>Study</span><span><i class="now"></i>Now</span><span><i class="hollow"></i>Company starts</span></div>`,
   );
 }
 
@@ -157,6 +196,7 @@ function numbers(c: Career) {
       ${c.averageMonths != null ? stat('Average at a company', c.averageMonths, 'Main roles only') : ''}
       ${c.longest ? stat('Longest', c.longest.mainMonths, c.longest.name) : ''}
     </div>`,
+    TIMING.cards[0],
   );
 }
 
@@ -198,6 +238,7 @@ function timeline(c: Career, W: number) {
   }
   rows.forEach((row, i) => {
     const y = 4 + i * rowH;
+    const grow = `class="grow" ${delay(TIMING.cards[1]! + 60 + i * TIMING.barStep)}`;
     // The name gets what the right-hand label leaves, with a gap between them.
     out += t(0, y + 10, clipTo(row.label, W - cells(row.right) * 5.8 - 12), { ink: true }) + t(W, y + 10, row.right, { anchor: 'end' });
     for (const p of row.parts) {
@@ -206,14 +247,14 @@ function timeline(c: Career, W: number) {
       if (w < 9) {
         // Too short to draw as a pill at this scale: a point marks when it started, without stretching it.
         const fill = p.kind === 'side' ? 'none' : `var(--${p.kind === 'intern' || p.kind === 'school' ? 'dot2' : 'ink'})`;
-        out += `<circle cx="${f1(x1)}" cy="${y + 20.5}" r="${p.kind === 'side' ? 3.8 : 4.5}" fill="${fill}"${p.kind === 'side' ? ' stroke="var(--ink)" stroke-width="1.4"' : ''}/>`;
+        out += `<circle ${grow.replace('grow', 'fade')} cx="${f1(x1)}" cy="${y + 20.5}" r="${p.kind === 'side' ? 3.8 : 4.5}" fill="${fill}"${p.kind === 'side' ? ' stroke="var(--ink)" stroke-width="1.4"' : ''}/>`;
         if (p.now) out += nowDot(x(p.end + 1) + 8, y + 20.5, 3.6);
         continue;
       }
       const shape = `x="${f1(x1)}" y="${y + 15}" width="${f1(w)}" height="11" rx="5.5"`;
-      if (p.kind === 'school') out += `<rect ${shape} fill="url(#hatch)" stroke="var(--dot2)"/>`;
-      else if (p.kind === 'side') out += `<rect ${shape} fill="none" stroke="var(--ink)" stroke-width="1.4"/>`;
-      else out += `<rect ${shape} fill="var(--${p.kind === 'intern' ? 'dot2' : 'ink'})"/>`;
+      if (p.kind === 'school') out += `<rect ${grow} ${shape} fill="url(#hatch)" stroke="var(--dot2)"/>`;
+      else if (p.kind === 'side') out += `<rect ${grow} ${shape} fill="none" stroke="var(--ink)" stroke-width="1.4"/>`;
+      else out += `<rect ${grow} ${shape} fill="var(--${p.kind === 'intern' ? 'dot2' : 'ink'})"/>`;
       if (p.now) out += nowDot(x1 + w + 1, y + 20.5, 3.6);
     }
   });
@@ -224,6 +265,7 @@ function timeline(c: Career, W: number) {
     <ul class="sr-only">${rows.map((r) => `<li>${esc(r.spoken)}</li>`).join('')}</ul>
     <div class="legend mono dim"><span><i class="bar"></i>Role</span><span><i class="bar side"></i>Part-time or freelance</span><span><i class="bar intern"></i>Internship</span><span><i class="bar school"></i>Study</span><span><i class="now"></i>Now</span></div>
     ${leftOutNote(c)}`,
+    TIMING.cards[1],
   );
 }
 
@@ -253,7 +295,7 @@ function titleChanges(c: Career, W: number) {
     return `<div class="block"><div class="spread"><span class="mono">${esc(co.name)}</span><span class="mono dim">${esc(`${co.roles.length} roles · ${duration(co.months)}`)}</span></div>
       <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(`${co.name}: ${spoken}`)}">${out}</svg></div>`;
   });
-  return card('Within a company', 'Title changes', blocks.join('<div class="hr"></div>'));
+  return card('Within a company', 'Title changes', blocks.join('<div class="hr"></div>'), TIMING.cards[2]);
 }
 
 /** Years down, months across; darker where two roles overlap. */
@@ -289,7 +331,7 @@ function everyMonth(c: Career, W: number) {
     }
     if (worked) out += t(W, cy + 3.2, String(worked), { anchor: 'end' });
   }
-  return `<section class="card">
+  return `<section class="card rise" ${delay(TIMING.cards[3]!)}>
     <div class="spread"><span class="mono dim">${esc(`${yy(c.firstYear)} – now`)}</span><span class="mono dim">Months in work, year by year</span></div>
     <h2 class="big">Every month</h2>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(`${c.worked} months in work since ${c.firstYear}, ${c.overlapping} of them with two roles at once`)}">${out}</svg>
@@ -312,7 +354,7 @@ function record(c: Career) {
     ['Study', c.education.map((e) => [shortDegree(e.degree) || e.name, (e.field ?? '').split(',')[0], e.endYear ? yy(e.endYear) : ''].filter(Boolean).join(' ')).join(' · ') || '—'],
     ['On LinkedIn', c.joinedYear ? `since ${c.joinedYear}` : '—'],
   ];
-  return card('Record', 'From Experience and Education', `<dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${leftOutNote(c)}`);
+  return card('Record', 'From Experience and Education', `<dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${leftOutNote(c)}`, TIMING.cards[4]);
 }
 
 /**
@@ -337,5 +379,5 @@ export function renderCareer(c: Career | null, width: number, partial = false): 
     return `${note}<section class="card empty"><h2>No dated roles yet</h2><p>${esc(why)}</p>${c.education.length ? '' : leftOutNote(c)}</section>${c.education.length ? record(c) : ''}`;
   }
   return `${DEFS}${note}${rings(c, W)}${c.roles.length ? numbers(c) : ''}${timeline(c, W)}${titleChanges(c, W)}${everyMonth(c, W)}${record(c)}
-  <p class="foot mono dim">From Experience and Education · describes, doesn't score</p>`;
+  <p class="foot mono dim rise" ${delay(TIMING.cards[5]!)}>From Experience and Education · describes, doesn't score</p>`;
 }

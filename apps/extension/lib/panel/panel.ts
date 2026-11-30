@@ -4,7 +4,7 @@
 
 import { errorText } from '@/lib/runtime';
 import { activeProfileSlug, auditActiveProfile, type AuditResult } from '@/lib/audit/run';
-import { renderCareer } from './career';
+import { renderCareer, TIMING } from './career';
 import { dotAvatar } from './dots';
 import { renderAudit } from './views';
 import './panel.css';
@@ -81,6 +81,24 @@ let tab: Tab = (() => {
   }
 })();
 
+/** Reads whose Career entrance has played: it plays once per read, not on every tab switch or resize. */
+const entered = new WeakSet<AuditResult>();
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Tick the rings' centre number up from 0 while the rings draw. */
+function countUp(el: Element | null) {
+  const target = Number(el?.getAttribute('data-count'));
+  if (!el || !target) return;
+  const start = performance.now();
+  const tick = (now: number) => {
+    const p = Math.min(1, (now - start) / TIMING.ringsSweep);
+    el.textContent = String(Math.round(target * (1 - (1 - p) ** 3))); // ease-out, like the rings
+    if (p < 1 && el.isConnected) requestAnimationFrame(tick);
+  };
+  el.textContent = '0';
+  requestAnimationFrame(tick);
+}
+
 /** The width the Career charts draw at: the result pane's content box. */
 const paneWidth = () => $('result').clientWidth || document.body.clientWidth - 24;
 
@@ -88,7 +106,11 @@ function drawResult() {
   if (!shown) return;
   // The paged Experience list failed: the profile record's first 10 companies are all there is.
   const partial = 'positionGroups' in shown.errors;
+  const enter = tab === 'career' && !entered.has(shown);
+  if (enter) entered.add(shown);
+  $('result').classList.toggle('enter', enter);
   $('result').innerHTML = tab === 'audit' ? renderAudit(shown) : renderCareer(shown.career, paneWidth(), partial);
+  if (enter && !reducedMotion()) countUp($('result').querySelector('.count'));
   $('result').setAttribute('aria-labelledby', `tab-${tab}`);
   $('result').querySelectorAll<HTMLImageElement>('.av img').forEach((img) => img.addEventListener('error', () => img.remove(), { once: true }));
 }
