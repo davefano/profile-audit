@@ -233,9 +233,18 @@ export const RULES: Rule[] = [
     section: 'photo',
     weight: 3,
     title: 'Profile photo',
-    needs: ['profile'],
-    check: (f) =>
-      f.photo?.present ? pass('You have a profile photo.') : improve('There is no profile photo.', 'Add a clear, recent photo of your face. Profiles without one get far fewer visits.'),
+    essential: true,
+    // The photo can be hidden from viewers outside the member's network; the
+    // About-this-profile dialog still lists "Profile photo" then, and only then.
+    needs: ['profile', 'about'],
+    check: (f) => {
+      if (f.photo?.present) return pass('You have a profile photo.');
+      if (f.about!.photoUpdated) return pass('You have a profile photo, though not every viewer can see it.');
+      return improve(
+        'There is no profile photo.',
+        'Add a clear, recent photo of your face. It is the first thing people see, and profiles without one get far fewer visits. Until there is one, the profile rates no higher than "good".',
+      );
+    },
   },
   {
     id: 'photo.recent',

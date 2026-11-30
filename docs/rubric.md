@@ -14,7 +14,7 @@ passes, and its tip lists the roles still to fix.
 | Rule | Passes when | Weight |
 |---|---|---|
 | `basics.custom_url` | The URL doesn't end in a generated code | 2 |
-| `photo.present` | There is a profile photo | 3 |
+| `photo.present` | There is a profile photo. Essential: without one the level is at most "good" | 3 |
 | `photo.banner` | The background isn't LinkedIn's default | 2 |
 | `headline.present` | There is a headline | 3 |
 | `headline.length` | It uses at least 160 of its 220 characters | 2 |
@@ -40,6 +40,13 @@ in a skill name, matched loosely ("engineer" and "Software Engineering",
 "Postgres" and "PostgreSQL"). The rule waits for the full skills list, and
 lists the terms with no matching skill as a suggestion. A headline with no
 terms isn't judged.
+
+Every profile should have a photo, so `photo.present` is essential: when it
+fails, the profile rates no higher than "good", whatever its score. A photo
+can be hidden from viewers outside the member's network; the About-this-profile
+dialog still lists it then, so that counts as a photo. When that dialog didn't
+load, a missing photo can't be confirmed, so the rule is not checked and caps
+nothing.
 
 Smaller checks that round these out, weight 1 unless noted: location,
 industry, verification, a photo less than five years old, a headline that is

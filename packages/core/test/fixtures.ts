@@ -57,6 +57,8 @@ export interface FakeProfile {
   premium?: boolean;
   influencer?: boolean;
   photoUploadedAt?: number | null;
+  /** The member has a photo this viewer can't see: none in the profile, but listed in the About dialog. */
+  photoHidden?: boolean;
   positions?: FakePosition[];
   /** Older roles that only the paged Experience list returns, not the full profile. */
   olderPositions?: FakePosition[];
@@ -110,7 +112,7 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
     displayImageReference: { vectorImage: { rootUrl: 'https://media.example/', artifacts: [{ fileIdentifyingUrlPathSegment: segment }] } },
   });
   const photo =
-    p.photoUploadedAt === null ? undefined : image(`100_100/profile-displayphoto-shrink_100_100/0/${p.photoUploadedAt ?? 1_600_000_000_000}?e=1&t=x`);
+    p.photoUploadedAt === null || p.photoHidden ? undefined : image(`100_100/profile-displayphoto-shrink_100_100/0/${p.photoUploadedAt ?? 1_600_000_000_000}?e=1&t=x`);
   const positions = p.positions ?? [{ title: 'Software Engineer', company: 'Example Corp', startYear: 2018 }];
   const positionEntities = (x: FakePosition, i: number) => [
     {
@@ -219,8 +221,7 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
           monthYear(joinedAt),
           'Contact info',
           'Updated over 1 year ago',
-          'Profile photo',
-          'Updated over 1 year ago',
+          ...(p.photoUploadedAt === null && !p.photoHidden ? [] : ['Profile photo', 'Updated over 1 year ago']),
           'Verifications',
           ...(verifications.length ? verifications.flat() : [`${p.firstName ?? 'Jordan'} doesn’t have any verifications yet.`]),
           'Learn more about verifications',

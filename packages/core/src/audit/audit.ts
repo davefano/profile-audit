@@ -44,7 +44,7 @@ export const STANDOUT_SCORE = 90;
 export function auditProfile(facts: ProfileFacts, now = Date.now(), rules: Rule[] = RULES): AuditReport {
   const findings: Finding[] = [];
   for (const rule of rules) {
-    const base = { id: rule.id, section: rule.section, weight: rule.weight, bonus: !!rule.bonus, title: rule.title };
+    const base = { id: rule.id, section: rule.section, weight: rule.weight, bonus: !!rule.bonus, essential: !!rule.essential, title: rule.title };
     const missing = rule.needs.filter((p) => !loaded(facts, p));
     if (missing.length) {
       findings.push({ ...base, status: 'not_checked', credit: 0, detail: `Couldn't read ${missing.map((p) => PART_LABELS[p]).join(' or ')} this time.` });
@@ -64,6 +64,8 @@ export function auditProfile(facts: ProfileFacts, now = Date.now(), rules: Rule[
   const passed = core.reduce((n, f) => n + f.weight * f.credit, 0);
   const score = total ? Math.round((100 * passed) / total) : null;
   const standout = score != null && score >= STANDOUT_SCORE && bonus.length > 0 && bonus.every((f) => f.status === 'pass');
-  const level = score == null ? null : standout ? 'standout' : score >= 80 ? 'strong' : score >= 55 ? 'good' : 'needs_work';
-  return { score, level, findings };
+  const capped = core.filter((f) => f.essential && f.status === 'improve');
+  const level =
+    score == null ? null : standout && !capped.length ? 'standout' : score >= 80 && !capped.length ? 'strong' : score >= 55 ? 'good' : 'needs_work';
+  return { score, level, capped, findings };
 }

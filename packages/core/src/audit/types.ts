@@ -48,6 +48,11 @@ export interface Rule {
    * Passing every bonus rule on top of a strong score is what makes a standout profile.
    */
   bonus?: true;
+  /**
+   * A core rule every profile should pass. Failing it caps the level at
+   * `good`, whatever the score. Not checked caps nothing.
+   */
+  essential?: true;
   title: string;
   needs: Part[];
   check(facts: ProfileFacts, now: number): Check | null;
@@ -60,6 +65,7 @@ export interface Finding {
   section: Section;
   weight: number;
   bonus: boolean;
+  essential: boolean;
   title: string;
   status: Status;
   detail: string;
@@ -71,7 +77,9 @@ export interface Finding {
 export interface AuditReport {
   /** 0–100: earned weight over checked weight, core rules only; a rule judged by share earns part of its weight. Null when nothing could be checked. */
   score: number | null;
-  /** `standout`: a score of 90+ and every bonus rule passes. */
+  /** `standout`: a score of 90+ and every bonus rule passes. A failed essential rule caps it at `good`. */
   level: 'standout' | 'strong' | 'good' | 'needs_work' | null;
+  /** Essential rules that failed, which hold the level at `good` or below. */
+  capped: Finding[];
   findings: Finding[];
 }

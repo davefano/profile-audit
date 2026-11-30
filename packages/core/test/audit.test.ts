@@ -262,6 +262,25 @@ describe('auditProfile', () => {
     expect(status(audit({ ...STRONG, summary: flat, aboutCardLines: lines }), 'about.metrics_up_front')).toBe('improve');
   });
 
+  test('no profile photo caps the level at good, whatever the score', () => {
+    const r = audit({ ...STRONG, photoUploadedAt: null });
+    expect(status(r, 'photo.present')).toBe('improve');
+    expect(r.score).toBeGreaterThanOrEqual(90);
+    expect(r.level).toBe('good');
+    expect(r.capped.map((f) => f.id)).toEqual(['photo.present']);
+    expect(audit(STRONG).capped).toEqual([]);
+  });
+
+  test('a photo hidden from this viewer still counts; an unknown one caps nothing', () => {
+    const hidden = audit({ ...STRONG, photoHidden: true });
+    expect(status(hidden, 'photo.present')).toBe('pass');
+    expect(hidden.level).toBe('standout');
+    // Without the About dialog, a missing photo can't be confirmed.
+    const unknown = audit({ ...STRONG, photoUploadedAt: null }, (s) => delete s.payloads.about);
+    expect(status(unknown, 'photo.present')).toBe('not_checked');
+    expect(unknown.capped).toEqual([]);
+  });
+
   test('an old photo is a suggestion', () => {
     expect(status(audit({ ...STRONG, photoUploadedAt: NOW - 6 * 365 * DAY }), 'photo.recent')).toBe('improve');
   });

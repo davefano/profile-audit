@@ -64,6 +64,8 @@ A rule is `{ id, section, weight, bonus?, title, needs, check }`:
   earns `weight × share`. Each finding carries the `credit` it earned (1 for a
   pass). The every-role rules use `everyRole()` in `rules.ts`.
 - `weight` is 1 (nice to have), 2 (matters) or 3 (fundamental).
+- `essential: true` marks a core rule every profile should pass: failing it
+  caps the level at `good` and lists it in the report's `capped`.
 - `bonus: true` keeps a rule out of the score. The level is `standout` when the
   score is 90 or more and every bonus rule passes (one that wasn't checked
   counts as not passed).

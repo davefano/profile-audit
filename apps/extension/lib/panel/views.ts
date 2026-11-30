@@ -24,12 +24,14 @@ function identity(r: AuditResult) {
   </article>`;
 }
 
-function assessment({ score, level }: AuditReport, improve: Finding[], bonusLeft: Finding[], notChecked: Finding[]) {
+function assessment({ score, level, capped }: AuditReport, improve: Finding[], bonusLeft: Finding[], notChecked: Finding[]) {
   const tone = level ? TONE[level] : 'text3';
   const lead = !level
     ? "None of the rules could be checked, because the profile didn't load."
-    : improve.length
-      ? `${plural(improve.length, 'suggestion')}, most important first.`
+    : capped.length
+      ? `Start with the ${capped.map((f) => f.title.toLowerCase()).join(' and the ')}: until then, the profile can't rate above good, whatever its score. ${plural(improve.length, 'suggestion')} in all.`
+      : improve.length
+        ? `${plural(improve.length, 'suggestion')}, most important first.`
       : bonusLeft.length
         ? 'Every core rule passes. The bonus items below would make it stand out.'
         : 'Every rule that could be checked passes, bonus items included.';
@@ -105,7 +107,8 @@ function readNotes(errors: Record<string, string>) {
 export function renderResult(r: AuditResult): string {
   const { findings } = r.report;
   const core = findings.filter((f) => !f.bonus);
-  const improve = core.filter((f) => f.status === 'improve').sort((a, b) => b.weight - a.weight);
+  // Essential rules first: they cap the level.
+  const improve = core.filter((f) => f.status === 'improve').sort((a, b) => Number(b.essential) - Number(a.essential) || b.weight - a.weight);
   const passed = core.filter((f) => f.status === 'pass');
   const bonus = findings.filter((f) => f.bonus && f.status !== 'not_checked').sort((a, b) => (a.status === 'pass' ? 1 : 0) - (b.status === 'pass' ? 1 : 0));
   const bonusLeft = bonus.filter((f) => f.status === 'improve');
