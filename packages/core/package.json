@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./linkedin": "./src/linkedin/index.ts",
     "./audit": "./src/audit/index.ts",
+    "./career": "./src/career/index.ts",
     "./test/fixtures": "./test/fixtures.ts",
     "./test/source-files": "./test/source-files.ts"
   },

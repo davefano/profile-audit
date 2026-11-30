@@ -1,5 +1,6 @@
 // The LinkedIn data layer must stay reusable: it may not depend on the audit
-// or anything outside itself. The audit may read LinkedIn facts types but never fetch.
+// or anything outside itself. The audit and the career description may read
+// LinkedIn facts types but never fetch.
 import { describe, expect, test } from 'bun:test';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { imports, sourceFiles } from './source-files';
@@ -27,5 +28,9 @@ describe('layers', () => {
   test('src/audit imports only its own files and the profile facts types (never a reader)', () => {
     // The barrel re-exports readers, so it isn't allowed.
     expect(leaving(join(SRC, 'audit'), [join(SRC, 'linkedin/profile/facts')])).toEqual([]);
+  });
+
+  test('src/career imports only its own files and the profile facts types (never a reader or the audit)', () => {
+    expect(leaving(join(SRC, 'career'), [join(SRC, 'linkedin/profile/facts')])).toEqual([]);
   });
 });
