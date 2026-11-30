@@ -222,7 +222,7 @@ describe('auditProfile', () => {
   test('skills back up the headline: terms no skill covers are listed', () => {
     const r = audit({ ...STRONG, headline: 'Product designer | Fintech | Design systems · Figma' });
     expect(status(r, 'skills.headline')).toBe('improve');
-    expect(finding(r, 'skills.headline')?.detail).toBe('Your headline mentions "Product designer", "Fintech", "Design systems", "Figma", but no skill does.');
+    expect(finding(r, 'skills.headline')?.detail).toBe('Your headline mentions "Product designer", "Fintech", "Design systems", "Figma", but no skill or certification does.');
     expect(status(audit({ ...STRONG, headline: 'Kafka · Postgres' }), 'skills.headline')).toBe('pass');
     // A headline that is one sentence names no terms, so there is nothing to match.
     expect(status(audit({ ...STRONG, headline: 'I help fintech teams ship checkout that never goes down' }), 'skills.headline')).toBeUndefined();
@@ -311,6 +311,13 @@ describe('headline terms', () => {
     expect(termsWithoutSkills('Staff engineer · Postgres · payment reliability · Kafka', skills)).toEqual(['payment reliability', 'Kafka']);
     expect(termsWithoutSkills('Design systems', ['Distributed Systems'])).toEqual(['Design systems']);
     expect(termsWithoutSkills('Design systems', ['Distributed Systems', 'Product Design'])).toEqual([]);
+  });
+
+  test('acronyms, whole names inside a term, and company initials', () => {
+    const headline = 'QA lead | Ohio CPA | PMP | Saved $2M at ACME | Found a $100M Contract Issue at DCAA | SDET';
+    const names = ['Quality Assurance', 'CPA', 'PMP'];
+    expect(headlineTerms(headline)).toEqual(['QA lead', 'Ohio CPA', 'PMP', 'ACME', 'DCAA', 'SDET']);
+    expect(termsWithoutSkills(headline, names, ['Acme', 'Defense Contract Audit Agency'])).toEqual(['SDET']);
   });
 
   test('short stems need an exact match, and company names are left out', () => {

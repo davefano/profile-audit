@@ -134,7 +134,7 @@ export function headlineTerms(headline: string): string[] {
     if (words.some((w) => HEADLINE_PROSE.has(w))) continue;
     for (const item of part.split(HEADLINE_ITEM)) {
       const tokens = item.trim().split(/\s+/).filter(Boolean);
-      if (tokens.some((t) => /^\p{P}*\d/u.test(t) || URL_LIKE.test(t))) continue;
+      if (tokens.some((t) => /^[^\p{L}\p{N}]*\d/u.test(t) || URL_LIKE.test(t))) continue;
       const n = tokens.filter(topicWord).length;
       if (n < 1 || n > 3) continue;
       const term = tokens.join(' ').replace(/[^\p{L}\p{N}+#]+$/u, '');
@@ -151,15 +151,38 @@ const sameWord = (a: string, b: string) => {
   return x === y || (x.length >= 4 && y.startsWith(x));
 };
 const wordsOf = (s: string) => s.split(/[^\p{L}\p{N}+#]+/u).filter(Boolean);
+/** "Quality Assurance" → QA; also without stop words, "Bachelor of Science" → BS. */
+const initials = (name: string) => {
+  const words = wordsOf(name);
+  const of = (ws: string[]) => ws.map((w) => w[0]!.toUpperCase()).join('');
+  return [of(words), of(words.filter((w) => !HEADLINE_STOP.has(w.toLowerCase())))].filter((x) => x.length >= 2);
+};
+const isAcronym = (w: string) => /^\p{Lu}{2,6}$/u.test(w);
 
-/** Headline terms with a topic word no skill name has, leaving out company names. */
-export function termsWithoutSkills(headline: string, skills: string[], companies: string[] = []): string[] {
-  const skillWords = skills.flatMap(wordsOf);
-  const companyWords = companies.flatMap(wordsOf);
+/**
+ * Headline terms no skill or certification backs up, leaving out company
+ * names. A term is backed up when each of its topic words is in some name
+ * ("engineer" in "Software Engineering", "QA" as "Quality Assurance"), or
+ * when it ends in a whole name ("Illinois CPA" ends in "CPA").
+ */
+export function termsWithoutSkills(headline: string, names: string[], companies: string[] = []): string[] {
+  const nameWords = names.flatMap(wordsOf);
+  const nameInitials = new Set(names.flatMap(initials));
+  const companyWords = companies.flatMap(wordsOf).map((w) => w.toLowerCase());
+  const companyInitials = new Set(companies.flatMap(initials));
+  const known = (w: string) => nameWords.some((n) => sameWord(w, n)) || (isAcronym(w) && nameInitials.has(w));
   return headlineTerms(headline).filter((term) => {
-    const words = wordsOf(term).filter((w) => topicWord(w));
-    if (words.every((w) => companyWords.some((c) => c.toLowerCase() === w.toLowerCase()))) return false;
-    return !words.every((w) => skillWords.some((s) => sameWord(w, s)));
+    const all = wordsOf(term);
+    const words = all.filter((w) => topicWord(w));
+    const ofCompany = words.every((w) => companyWords.includes(w.toLowerCase())) || (words.length === 1 && isAcronym(words[0]!) && companyInitials.has(words[0]!));
+    if (ofCompany) return false;
+    if (words.every(known)) return false;
+    // A name qualified by words before it: "Illinois CPA", "IT Project Management".
+    const last = words.at(-1)!;
+    return !names.some((n) => {
+      const ws = wordsOf(n).filter((w) => topicWord(w));
+      return ws.some((w) => sameWord(last, w)) && ws.every((w) => all.some((t) => sameWord(t, w)));
+    });
   });
 }
 
@@ -499,13 +522,13 @@ export const RULES: Rule[] = [
     check: (f) => {
       const h = f.headline?.trim();
       if (!h || !headlineTerms(h).length) return null;
-      const missing = termsWithoutSkills(h, f.skills, f.positions.map((p) => p.company ?? ''));
+      const missing = termsWithoutSkills(h, [...f.skills, ...f.certificationNames], f.positions.map((p) => p.company ?? ''));
       return missing.length
         ? improve(
-            `Your headline mentions ${missing.map((t) => `"${t}"`).join(', ')}, but no skill does.`,
+            `Your headline mentions ${missing.map((t) => `"${t}"`).join(', ')}, but no skill or certification does.`,
             'If they fit, consider adding them as skills, so your skills back up what your headline says.',
           )
-        : pass('Each term in your headline has a matching skill.');
+        : pass('Each term in your headline has a matching skill or certification.');
     },
   },
 

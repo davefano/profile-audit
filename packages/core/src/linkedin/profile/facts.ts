@@ -68,6 +68,8 @@ export interface ProfileFacts {
   skills: string[];
   /** How many skills the profile lists in all: the collection's total, which counts past the subset above. */
   skillCount: number;
+  /** Certification names in the profile payload; it may leave some out, see `sections.certifications`. */
+  certificationNames: string[];
   /** Entries in the optional sections, counted. All 0 when the profile record didn't load. */
   sections: Sections;
   followers: number | null;
@@ -247,6 +249,7 @@ function parseFullProfile(json: unknown, want: { profileId: string | null; slug:
     })),
     skills: byType('.identity.profile.Skill').map((x) => str(x.name)).filter((x): x is string => !!x),
     skillCount: count('*profileSkills', '.identity.profile.Skill'),
+    certificationNames: byType('.identity.profile.Certification').map((x) => str(x.name)?.trim()).filter((x): x is string => !!x),
     sections: {
       certifications: count('*profileCertifications', '.identity.profile.Certification'),
       projects: count('*profileProjects', '.identity.profile.Project'),
@@ -476,6 +479,7 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
     educations: full?.educations ?? [],
     skills: skillNames?.length ? skillNames : (full?.skills ?? []),
     skillCount: Math.max(full?.skillCount ?? 0, skillNames?.length ?? 0),
+    certificationNames: full?.certificationNames ?? [],
     sections: full?.sections ?? NO_SECTIONS,
     followers: typeof followerState === 'number' ? followerState : (activity?.followers ?? pageFollowers),
     connections,

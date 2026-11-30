@@ -35,9 +35,11 @@ The rest split into items at commas, slashes and `&`. An item with one to
 three topic words is a term; stop words, seniority words ("senior", "lead"),
 words under three letters (acronyms like "AI" excepted) aren't topic words,
 and an item with a number (a result) or a web address isn't a term. Company
-names are left out. Skills cover a term when each of its topic words appears
-in a skill name, matched loosely ("engineer" and "Software Engineering",
-"Postgres" and "PostgreSQL"). The rule waits for the full skills list, and
+names are left out, by name or initials ("DCAA"). Skills and certification
+names back up a term when each of its topic words appears in one, matched
+loosely ("engineer" and "Software Engineering", "Postgres" and "PostgreSQL",
+"QA" and "Quality Assurance"), or when the term ends in a whole name
+("Illinois CPA" and "CPA"). The rule waits for the full skills list, and
 lists the terms with no matching skill as a suggestion. A headline with no
 terms isn't judged.
 
