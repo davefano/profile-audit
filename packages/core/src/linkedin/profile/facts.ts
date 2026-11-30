@@ -111,6 +111,8 @@ export interface ProfileFacts {
   recommendationsReceived: number | null;
   /** Endorsements summed over every skill. Null when they didn't load. */
   endorsements: number | null;
+  /** Skills with at least one endorsement. Null when they didn't load. */
+  endorsedSkills: number | null;
 }
 
 export interface Sections {
@@ -380,9 +382,11 @@ export function parseAboutLines(rsc: string): string[] | null {
   return lines.length ? lines : null;
 }
 
-/** "6 endorsements", "1 endorsement" lines in the skills details list, summed. */
-export function parseEndorsements(rsc: string): number {
-  return rscTexts(rsc).reduce((n, t) => n + Number(/^(\d[\d,]*) endorsements?$/.exec(t)?.[1]?.replace(/,/g, '') ?? 0), 0);
+/** The "6 endorsements", "1 endorsement" lines in the skills details list: one per endorsed skill. */
+export function parseEndorsements(rsc: string): number[] {
+  return rscTexts(rsc)
+    .map((t) => Number(/^(\d[\d,]*) endorsements?$/.exec(t)?.[1]?.replace(/,/g, '') ?? 0))
+    .filter((n) => n > 0);
 }
 
 /** "Avery and Quinn are mutual connections" → 2; "A, B, and 12 other mutual connections" → 14. */
@@ -425,6 +429,8 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
 
   const profileId = full?.profileId ?? snap.profileId ?? profileIdFromUrn(resolved?.entityUrn);
   const memberId = full?.memberId ?? memberIdFromProfileId(profileId);
+
+  const endorsements = snap.payloads.skillsDetails != null ? parseEndorsements(snap.payloads.skillsDetails) : null;
 
   const pageCounts = snap.payloads.profilePageCounts ?? [];
   const connections = pageCounts.map((s) => parseCountText(s, 'connections')).find(Boolean) ?? null;
@@ -483,6 +489,7 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
     customButton: snap.payloads.profilePageTopCard?.customButton ?? null,
     openToWork: snap.payloads.profilePageTopCard?.openToWork ?? null,
     recommendationsReceived: snap.payloads.recommendations != null ? parseRecommendationsReceived(snap.payloads.recommendations) : null,
-    endorsements: snap.payloads.skillsDetails != null ? parseEndorsements(snap.payloads.skillsDetails) : null,
+    endorsements: endorsements && endorsements.reduce((a, b) => a + b, 0),
+    endorsedSkills: endorsements && endorsements.length,
   };
 }

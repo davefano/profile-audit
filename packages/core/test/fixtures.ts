@@ -40,6 +40,11 @@ export interface FakePosition {
   endYear?: number;
   companyId?: number;
   description?: string;
+  location?: string;
+  /** "Full-time", "Contract", … */
+  employmentType?: string;
+  /** Media items attached to the role. */
+  media?: number;
 }
 
 export interface FakeProfile {
@@ -84,6 +89,14 @@ export interface FakeProfile {
   recommendations?: number | null;
   /** Endorsement count per skill in the skills details list; null drops the payload. */
   endorsements?: number[] | null;
+  /** Skill names, first to last; the rest are "Skill <n>". */
+  skillNames?: string[];
+  /** Kinds of contact details shared ("Website", …); none by default, null drops the payload. */
+  contactFields?: string[] | null;
+  /** The top card's custom button; null by default. */
+  customButton?: string | null;
+  /** False drops the profile page's top card. */
+  topCard?: boolean;
   capturedAt?: number;
 }
 
@@ -99,15 +112,23 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
   const photo =
     p.photoUploadedAt === null ? undefined : image(`100_100/profile-displayphoto-shrink_100_100/0/${p.photoUploadedAt ?? 1_600_000_000_000}?e=1&t=x`);
   const positions = p.positions ?? [{ title: 'Software Engineer', company: 'Example Corp', startYear: 2018 }];
-  const positionEntity = (x: FakePosition, i: number) => ({
-    $type: 'com.linkedin.voyager.dash.identity.profile.Position',
-    entityUrn: `urn:li:fsd_profilePosition:(${profileId},${i})`,
-    title: x.title,
-    companyName: x.company,
-    ...(x.companyId ? { companyUrn: `urn:li:fsd_company:${x.companyId}` } : {}),
-    ...(x.description ? { description: x.description } : {}),
-    dateRange: { start: { year: x.startYear, month: 1 }, ...(x.endYear ? { end: { year: x.endYear, month: 1 } } : {}) },
-  });
+  const positionEntities = (x: FakePosition, i: number) => [
+    {
+      $type: 'com.linkedin.voyager.dash.identity.profile.Position',
+      entityUrn: `urn:li:fsd_profilePosition:(${profileId},${i})`,
+      title: x.title,
+      companyName: x.company,
+      ...(x.companyId ? { companyUrn: `urn:li:fsd_company:${x.companyId}` } : {}),
+      ...(x.description ? { description: x.description } : {}),
+      ...(x.location ? { locationName: x.location } : {}),
+      ...(x.employmentType ? { employmentTypeUrn: `urn:li:fsd_employmentType:${x.employmentType}` } : {}),
+      ...(x.media ? { '*profileTreasuryMediaPosition': `urn:li:collectionResponse:media${i}` } : {}),
+      dateRange: { start: { year: x.startYear, month: 1 }, ...(x.endYear ? { end: { year: x.endYear, month: 1 } } : {}) },
+    },
+    ...(x.employmentType ? [{ $type: 'com.linkedin.voyager.dash.hiring.EmploymentType', entityUrn: `urn:li:fsd_employmentType:${x.employmentType}`, name: x.employmentType }] : []),
+    ...(x.media ? [{ $type: 'com.linkedin.restli.common.CollectionResponse', entityUrn: `urn:li:collectionResponse:media${i}`, paging: { start: 0, count: 10, total: x.media } }] : []),
+  ];
+  const skillName = (i: number) => p.skillNames?.[i] ?? `Skill ${i}`;
   const allPositions = [...positions, ...(p.olderPositions ?? [])];
   const strangers = Array.from({ length: p.strangers ?? 0 }, (_, i) => {
     const sid = profileIdFor(900_000_000 + i);
@@ -154,7 +175,7 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
     },
     { $type: 'com.linkedin.voyager.dash.common.Geo', entityUrn: 'urn:li:fsd_geo:1', defaultLocalizedName: 'Springfield, United States' },
     { $type: 'com.linkedin.voyager.dash.common.Industry', entityUrn: 'urn:li:fsd_industry:4', name: 'Software Development' },
-    ...positions.map(positionEntity),
+    ...positions.flatMap(positionEntities),
     ...Array.from({ length: p.educations ?? 1 }, (_, i) => ({
       $type: 'com.linkedin.voyager.dash.identity.profile.Education',
       entityUrn: `urn:li:fsd_profileEducation:(${profileId},${i})`,
@@ -166,7 +187,7 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
     ...Array.from({ length: p.skills ?? 3 }, (_, i) => ({
       $type: 'com.linkedin.voyager.dash.identity.profile.Skill',
       entityUrn: `urn:li:fsd_skill:(${profileId},${i})`,
-      name: `Skill ${i}`,
+      name: skillName(i),
     })),
     ...(p.skillsTotal != null
       ? [{ $type: 'com.linkedin.restli.common.CollectionResponse', entityUrn: 'urn:li:collectionResponse:skills', paging: { start: 0, count: 20, total: p.skillsTotal } }]
@@ -230,7 +251,7 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
           })),
         };
   const skillsDetails =
-    p.endorsements === null ? undefined : rsc((p.endorsements ?? []).flatMap((n, i) => [`Skill ${i}`, `${n} endorsement${n === 1 ? '' : 's'}`]));
+    p.endorsements === null ? undefined : rsc((p.endorsements ?? []).flatMap((n, i) => [skillName(i), `${n} endorsement${n === 1 ? '' : 's'}`]));
 
   const connections = p.connections === undefined ? '500+ connections' : p.connections;
   return {
@@ -248,7 +269,7 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
       positionGroups: [
         {
           data: { paging: { start: 0, count: 50, total: allPositions.length } },
-          included: allPositions.map(positionEntity),
+          included: allPositions.flatMap(positionEntities),
         },
       ],
       skills: {
@@ -256,7 +277,7 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
         included: Array.from({ length: skillCount }, (_, i) => ({
           $type: 'com.linkedin.voyager.dash.identity.profile.Skill',
           entityUrn: `urn:li:fsd_skill:(${profileId},${i})`,
-          name: `Skill ${i}`,
+          name: skillName(i),
         })),
       },
       skillsDetails,
@@ -264,6 +285,8 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
       ...(p.commentTimes ? { recentCommentIds: p.commentTimes.map(postIdAt) } : {}),
       ...(p.reactedPostTimes ? { recentReactedPostIds: p.reactedPostTimes.map(postIdAt) } : {}),
       profilePageCounts: connections ? [connections] : [],
+      ...(p.contactFields === null ? {} : { contactFields: p.contactFields ?? [] }),
+      ...(p.topCard === false ? {} : { profilePageTopCard: { customButton: p.customButton ?? null, openToWork: false } }),
     },
     errors: {},
   };

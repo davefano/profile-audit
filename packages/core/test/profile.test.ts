@@ -91,9 +91,9 @@ describe('extractProfileFacts', () => {
 
   test('reads Featured, received recommendations and endorsements from the profile cards', () => {
     const f = extractProfileFacts(fakeSnapshot({ featured: true, recommendations: 2, endorsements: [6, 2, 1] }), NOW);
-    expect(f).toMatchObject({ featured: { items: 1, types: { Article: 1 } }, recommendationsReceived: 2, endorsements: 9 });
+    expect(f).toMatchObject({ featured: { items: 1, types: { Article: 1 } }, recommendationsReceived: 2, endorsements: 9, endorsedSkills: 3 });
     const none = extractProfileFacts(fakeSnapshot({ featured: null, recommendations: null, endorsements: null }), NOW);
-    expect(none).toMatchObject({ featured: null, recommendationsReceived: null, endorsements: null });
+    expect(none).toMatchObject({ featured: null, recommendationsReceived: null, endorsements: null, endorsedSkills: null });
   });
 
   test('takes every role from the paged Experience list, past the first 10 companies', () => {

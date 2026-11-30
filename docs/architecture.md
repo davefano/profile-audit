@@ -49,16 +49,20 @@ const { facts } = await linkedin.profile(tab.profileSlug, { tab });
 
 `auditProfile(facts, now)` runs every rule in `RULES` (`rules.ts`) and returns
 an `AuditReport`: findings with a status (`pass`, `improve`, `not_checked`),
-a 0–100 score (passed weight over checked weight, core rules only) and a
+a 0–100 score (earned weight over checked weight, core rules only) and a
 level. What the rules check, and why, is in [rubric.md](rubric.md).
 
 A rule is `{ id, section, weight, bonus?, title, needs, check }`:
 
 - `needs` names the parts of the capture it reads (`profile`, `about`,
-  `connections`, `activity`). If one failed to load, the rule is reported as
+  `connections`, `activity`, `featured`, `recommendations`, `skills` for the
+  full skills list, `contact` for contact info and the top card). If one failed to load, the rule is reported as
   not checked and kept out of the score.
-- `check(facts, now)` returns `{ pass, detail, tip }`, or `null` when the rule
-  doesn't apply (no headline means no headline-length rule).
+- `check(facts, now)` returns `{ pass, detail, tip, share? }`, or `null` when
+  the rule doesn't apply (no headline means no headline-length rule). `share`
+  (0–1) is partial credit for a rule judged on many items: a failing check
+  earns `weight × share`. Each finding carries the `credit` it earned (1 for a
+  pass). The every-role rules use `everyRole()` in `rules.ts`.
 - `weight` is 1 (nice to have), 2 (matters) or 3 (fundamental).
 - `bonus: true` keeps a rule out of the score. The level is `standout` when the
   score is 90 or more and every bonus rule passes (one that wasn't checked
@@ -78,7 +82,7 @@ pause between them (12 requests, about 10 seconds):
 | full profile (voyager) | identity, photo, banner, headline, About, education, section totals |
 | position groups (voyager, paged) | every role and its media count; the full profile stops at 10 companies |
 | skills (voyager) | every skill's name; the full profile stops at 20 |
-| skills details (RSC pager) | each skill's endorsement count |
+| skills details (RSC pager) | each skill's endorsement count (summed, and how many skills have one) |
 | recommendations received (voyager) | how many recommendations others wrote |
 | cards above Activity (RSC) | About with its real line breaks, and Featured (items, types) |
 | Contact info overlay (RSC) | which contact details are shared; only the labels are kept |
@@ -100,9 +104,9 @@ from the top card's status line ("Open to work · …", what the member sees on
 their own profile) or the #OPENTOWORK photo frame. Not read yet: Services
 (no example profile with it yet).
 
-The panel shows what was read in an "On the profile" grid. Open to Work,
-contact info, the custom button and role media aren't scored: the rubric
-doesn't judge them yet.
+The panel shows what was read in an "On the profile" grid. Open to Work isn't
+scored; contact info and the custom button count toward `extras.website`, and
+role media toward `extras.featured`.
 
 The profile API sometimes drops About's line breaks; `summaryLines` takes the
 card's lines then, and the About rules fall back to reading "sentence.Capital"

@@ -21,7 +21,7 @@ export const SECTION_LABELS: Record<Section, string> = {
  * Parts of a capture a rule depends on. If a part failed to load, the rule is
  * "not checked": a failed request is never reported as a weak profile.
  */
-export type Part = 'profile' | 'about' | 'connections' | 'activity' | 'featured' | 'recommendations';
+export type Part = 'profile' | 'about' | 'connections' | 'activity' | 'featured' | 'recommendations' | 'skills' | 'contact';
 
 /** What a rule found. `null` from a check means the rule doesn't apply to this profile. */
 export interface Check {
@@ -30,6 +30,11 @@ export interface Check {
   detail: string;
   /** What to do about it. Shown when the check doesn't pass. */
   tip?: string;
+  /**
+   * For a rule that judges many items (every role), the share that passes, 0–1.
+   * A failing check earns its weight times this share; without it, nothing.
+   */
+  share?: number;
 }
 
 export interface Rule {
@@ -59,10 +64,12 @@ export interface Finding {
   status: Status;
   detail: string;
   tip?: string;
+  /** The share of the weight earned: 1 for a pass, 0–1 for an improve with partial credit, 0 otherwise. */
+  credit: number;
 }
 
 export interface AuditReport {
-  /** 0–100: passed weight over checked weight, core rules only. Null when nothing could be checked. */
+  /** 0–100: earned weight over checked weight, core rules only; a rule judged by share earns part of its weight. Null when nothing could be checked. */
   score: number | null;
   /** `standout`: a score of 90+ and every bonus rule passes. */
   level: 'standout' | 'strong' | 'good' | 'needs_work' | null;
