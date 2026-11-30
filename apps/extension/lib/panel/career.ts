@@ -27,6 +27,19 @@ function duration(months: number) {
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, Math.max(1, max - 1))}…` : s);
 /** Characters of 9.5px Geist Mono that fit in `px`. */
 const fits = (px: number) => Math.max(4, Math.floor(px / 5.8));
+/** CJK and other full-width characters take about two mono cells. */
+const cells = (s: string) => [...s].reduce((n, ch) => n + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/.test(ch) ? 2 : 1), 0);
+/** Shorten a label to fit `px`, counting wide characters as two cells. */
+function clipTo(s: string, px: number) {
+  const max = fits(px);
+  if (cells(s) <= max) return s;
+  let out = '';
+  for (const ch of s) {
+    if (cells(out + ch) > max - 1) break;
+    out += ch;
+  }
+  return `${out}…`;
+}
 /** "Master of Architecture (M.Arch.)" → "M.Arch." */
 const shortDegree = (d: string | null) => (!d ? '' : clip(d.length <= 12 ? d : (d.match(/\(([^)]+)\)/)?.[1] ?? d.split(' ')[0]!), 12));
 /** Axis labels: every year, or every 2, 4 or 5 so they never crowd. */
@@ -185,7 +198,7 @@ function timeline(c: Career, W: number) {
   rows.forEach((row, i) => {
     const y = 4 + i * rowH;
     // The name gets what the right-hand label leaves, with a gap between them.
-    out += t(0, y + 10, clip(row.label, fits(W - row.right.length * 5.8 - 12)), { ink: true }) + t(W, y + 10, row.right, { anchor: 'end' });
+    out += t(0, y + 10, clipTo(row.label, W - cells(row.right) * 5.8 - 12), { ink: true }) + t(W, y + 10, row.right, { anchor: 'end' });
     for (const p of row.parts) {
       const x1 = x(p.start);
       const w = x(p.end + 1) - x1 - 1.5;
@@ -319,7 +332,8 @@ export function renderCareer(c: Career | null, width: number, partial = false): 
         ? 'None of the roles in Experience has dates that can be drawn.'
         : "Add start dates to the roles in Experience and they'll appear here.";
     // Still show the partial-read note and any schools the Record can list.
-    return `${note}<section class="card empty"><h2>No dated roles yet</h2><p>${esc(why)}</p>${leftOutNote(c)}</section>${c.education.length ? record(c) : ''}`;
+    // The Record carries the left-out note when it's shown, so the empty card doesn't repeat it.
+    return `${note}<section class="card empty"><h2>No dated roles yet</h2><p>${esc(why)}</p>${c.education.length ? '' : leftOutNote(c)}</section>${c.education.length ? record(c) : ''}`;
   }
   return `${DEFS}${note}${rings(c, W)}${c.roles.length ? numbers(c) : ''}${timeline(c, W)}${titleChanges(c, W)}${everyMonth(c, W)}${record(c)}
   <p class="foot mono dim">From Experience and Education · describes, doesn't score</p>`;

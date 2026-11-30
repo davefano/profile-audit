@@ -149,6 +149,22 @@ describe('describeCareer', () => {
     expect(mixed.companies[0]).toMatchObject({ months: 24, linked: true });
   });
 
+  test('a page whose dates cannot be drawn still makes a shared name ambiguous', () => {
+    const amb = describeCareer(
+      {
+        joined: null,
+        educations: [],
+        positions: [
+          role('Analyst', 'Example Co', [2015, 1], [2015, 12], { companyId: null }),
+          role('Lead', 'Example Co', [2018, 1], null, { companyId: 40 }),
+          role('Incoming', 'Example Co', [2027, 1], null, { companyId: 41 }),
+        ],
+      },
+      NOW,
+    );
+    expect(amb.companies).toHaveLength(2);
+  });
+
   test('companies group by company page, so two employers with one name stay apart', () => {
     const twins = describeCareer(
       { joined: null, educations: [], positions: [role('Analyst', 'Example Co', [2015, 1], [2016, 12], { companyId: 10 }), role('Lead', 'Example Co', [2018, 1], [2019, 12], { companyId: 20 })] },

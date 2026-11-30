@@ -192,8 +192,9 @@ export function describeCareer(facts: Pick<ProfileFacts, 'positions' | 'educatio
 
   // One employer per LinkedIn company page. A role typed as plain text joins the
   // page with the same name when exactly one page has that name; otherwise it groups by name.
+  // Every position counts here, dated or not, so a page whose dates can't be drawn still makes a name ambiguous.
   const pagesByName = new Map<string, Set<number>>();
-  for (const r of roles) if (r.companyId != null && r.company) pagesByName.set(r.company, (pagesByName.get(r.company) ?? new Set()).add(r.companyId));
+  for (const p of facts.positions) if (p.companyId != null && p.company) pagesByName.set(p.company, (pagesByName.get(p.company) ?? new Set()).add(p.companyId));
   const byKey = new Map<string, CareerRole[]>();
   for (const [i, r] of roles.entries()) {
     const pages = r.company ? pagesByName.get(r.company) : undefined;
