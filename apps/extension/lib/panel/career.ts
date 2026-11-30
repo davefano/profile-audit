@@ -13,6 +13,8 @@ const f1 = (n: number) => n.toFixed(1);
 const ym = (m: MonthIndex) => `${MONTHS[m % 12]} ${Math.floor(m / 12)}`;
 /** A role's start: the year alone when LinkedIn gave no month. */
 const roleStart = (r: CareerRole) => (r.approximate ? String(Math.floor(r.start / 12)) : ym(r.start));
+/** A role's end, as precise as LinkedIn gave it. */
+const roleEnd = (r: CareerRole) => (r.current ? 'now' : r.endApproximate ? String(Math.floor(r.end / 12)) : ym(r.end));
 const yy = (y: number) => `'${String(y).slice(2)}`;
 
 /** "3y 4m", "7y", "9m". */
@@ -159,7 +161,8 @@ function timeline(c: Career, W: number) {
       start: e.start,
       end: e.end,
       parts: [{ start: e.start, end: e.end, kind: 'school' as const, now: false }],
-      spoken: `${e.name}${e.degree ? `, ${e.degree}` : ''}: ${ym(e.start)} to ${ym(e.end)}`,
+      // Schools are spoken in years: their months are often missing or inferred.
+      spoken: `${e.name}${e.degree ? `, ${e.degree}` : ''}: ${Math.floor(e.start / 12)}${e.openEnded ? ', no end date' : ` to ${Math.floor(e.end / 12)}`}`,
     })),
     ...c.companies.map((co: CareerCompany) => ({
       label: co.name,
@@ -167,7 +170,7 @@ function timeline(c: Career, W: number) {
       start: co.start,
       end: co.end,
       parts: co.roles.map((r) => ({ start: r.start, end: r.end, kind: r.kind, now: isNow(r) })),
-      spoken: `${co.name}: ${co.roles.map((r) => `${r.title ?? 'role'}, ${roleStart(r)} to ${r.current ? 'now' : ym(r.end)}`).join('; ')}`,
+      spoken: `${co.name}: ${co.roles.map((r) => `${r.title ?? 'role'}, ${roleStart(r)} to ${roleEnd(r)}`).join('; ')}`,
     })),
   ].sort((a, b) => b.end - a.end || b.start - a.start);
   const H = 4 + rows.length * rowH + 22;
@@ -181,15 +184,16 @@ function timeline(c: Career, W: number) {
   }
   rows.forEach((row, i) => {
     const y = 4 + i * rowH;
-    out += t(0, y + 10, clip(row.label, fits(W * 0.62)), { ink: true }) + t(W, y + 10, row.right, { anchor: 'end' });
+    // The name gets what the right-hand label leaves, with a gap between them.
+    out += t(0, y + 10, clip(row.label, fits(W - row.right.length * 5.8 - 12)), { ink: true }) + t(W, y + 10, row.right, { anchor: 'end' });
     for (const p of row.parts) {
       const x1 = x(p.start);
       const w = x(p.end + 1) - x1 - 1.5;
       if (w < 9) {
         // Too short to draw as a pill at this scale: a point marks when it started, without stretching it.
         const fill = p.kind === 'side' ? 'none' : `var(--${p.kind === 'intern' || p.kind === 'school' ? 'dot2' : 'ink'})`;
-        out += `<circle cx="${f1(x1 + 4.5)}" cy="${y + 20.5}" r="${p.kind === 'side' ? 3.8 : 4.5}" fill="${fill}"${p.kind === 'side' ? ' stroke="var(--ink)" stroke-width="1.4"' : ''}/>`;
-        if (p.now) out += nowDot(x1 + 12, y + 20.5, 3.6);
+        out += `<circle cx="${f1(x1)}" cy="${y + 20.5}" r="${p.kind === 'side' ? 3.8 : 4.5}" fill="${fill}"${p.kind === 'side' ? ' stroke="var(--ink)" stroke-width="1.4"' : ''}/>`;
+        if (p.now) out += nowDot(x(p.end + 1) + 8, y + 20.5, 3.6);
         continue;
       }
       const shape = `x="${f1(x1)}" y="${y + 15}" width="${f1(w)}" height="11" rx="5.5"`;
@@ -305,13 +309,18 @@ function record(c: Career) {
 export function renderCareer(c: Career | null, width: number, partial = false): string {
   const W = Math.max(220, Math.round(width - 2 * 18)); // card padding
   if (!c) return `<section class="card empty"><h2>Couldn't read Experience this time</h2><p>The profile record didn't load, so there's no career to draw. Try again in a minute.</p></section>`;
-  if (!c.roles.length && !c.schools.length) {
-    const why = c.leftOut.length ? 'None of the roles in Experience has dates that can be drawn.' : 'Add start dates to the roles in Experience and they\'ll appear here.';
-    return `<section class="card empty"><h2>No dated roles yet</h2><p>${esc(why)}</p>${leftOutNote(c)}</section>`;
-  }
   const note = partial
     ? `<p class="nc"><span class="mono dim" aria-hidden="true">– </span>Experience only partly loaded: LinkedIn returned the profile's first 10 companies, so older roles may be missing from these figures.</p>`
     : '';
+  if (!c.roles.length && !c.schools.length) {
+    const why = partial
+      ? "Experience didn't fully load, so there may be roles this read couldn't see."
+      : c.leftOut.length
+        ? 'None of the roles in Experience has dates that can be drawn.'
+        : "Add start dates to the roles in Experience and they'll appear here.";
+    // Still show the partial-read note and any schools the Record can list.
+    return `${note}<section class="card empty"><h2>No dated roles yet</h2><p>${esc(why)}</p>${leftOutNote(c)}</section>${c.education.length ? record(c) : ''}`;
+  }
   return `${DEFS}${note}${rings(c, W)}${c.roles.length ? numbers(c) : ''}${timeline(c, W)}${titleChanges(c, W)}${everyMonth(c, W)}${record(c)}
   <p class="foot mono dim">From Experience and Education · describes, doesn't score</p>`;
 }

@@ -76,6 +76,17 @@ describe('renderCareer', () => {
     expect(renderCareer(c, 360)).toContain('None of the roles in Experience has dates that can be drawn.');
   });
 
+  test('nothing to chart: still shows the partial-read note and the schools the Record can list', () => {
+    const c = describeCareer(
+      { joined: null, positions: [], educations: [{ school: 'Graduation Only', degree: 'MA', field: null, description: null, start: null, end: { year: 2006 } }] },
+      NOW,
+    );
+    const html = renderCareer(c, 360, true);
+    expect(html).toContain('Experience only partly loaded');
+    expect(html).toContain('Experience didn&#39;t fully load');
+    expect(html).toContain('MA &#39;06');
+  });
+
   test('a partial Experience read says so', () => {
     const c = describeCareer({ joined: null, educations: [], positions: [role('A', 'Co', [2015, 1], null)] }, NOW);
     expect(renderCareer(c, 360, true)).toContain('Experience only partly loaded');

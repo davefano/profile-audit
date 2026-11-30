@@ -31,6 +31,8 @@ export interface CareerRole {
   current: boolean;
   /** The start had a year but no month, so it's drawn from January. */
   approximate: boolean;
+  /** The end had a year but no month, so it's drawn to December. */
+  endApproximate: boolean;
 }
 
 export interface CareerCompany {
@@ -54,6 +56,8 @@ export interface CareerSchool {
   start: MonthIndex;
   /** Inclusive, and never past the current month. */
   end: MonthIndex;
+  /** LinkedIn gave no end date, so only the start year is drawn. */
+  openEnded: boolean;
 }
 
 /** A school as the Record lists it: every entry, drawable or not. */
@@ -164,8 +168,10 @@ export function describeCareer(facts: Pick<ProfileFacts, 'positions' | 'educatio
       kind: roleKind(p),
       start: s,
       end: Math.min(e ?? nowI, nowI),
-      current: e == null || e >= nowI,
+      // A role that ended this month, or in this year when the end has no month, is over.
+      current: !end || (end.month != null ? e! > nowI : end.year > nowYear),
       approximate: start.month == null,
+      endApproximate: end != null && end.month == null,
     });
   }
   roles.sort((a, b) => a.start - b.start);
@@ -180,14 +186,19 @@ export function describeCareer(facts: Pick<ProfileFacts, 'positions' | 'educatio
     // No end date: count the start year only, rather than studying until today.
     const e = end ? endOf(end) : endOf({ year: start.year });
     if (e < startOf(start)) continue;
-    schools.push({ name: schoolName(ed), degree: ed.degree, field: ed.field, start: startOf(start), end: Math.min(e, nowI) });
+    schools.push({ name: schoolName(ed), degree: ed.degree, field: ed.field, start: startOf(start), end: Math.min(e, nowI), openEnded: !end });
   }
   schools.sort((a, b) => a.start - b.start);
 
-  // One employer per LinkedIn company page; roles without one group by name.
+  // One employer per LinkedIn company page. A role typed as plain text joins the
+  // page with the same name when exactly one page has that name; otherwise it groups by name.
+  const pagesByName = new Map<string, Set<number>>();
+  for (const r of roles) if (r.companyId != null && r.company) pagesByName.set(r.company, (pagesByName.get(r.company) ?? new Set()).add(r.companyId));
   const byKey = new Map<string, CareerRole[]>();
   for (const [i, r] of roles.entries()) {
-    const key = r.companyId != null ? `id:${r.companyId}` : `name:${r.company ?? r.title ?? `role ${i}`}`;
+    const pages = r.company ? pagesByName.get(r.company) : undefined;
+    const id = r.companyId ?? (pages?.size === 1 ? [...pages][0] : null);
+    const key = id != null ? `id:${id}` : `name:${r.company ?? r.title ?? `role ${i}`}`;
     byKey.set(key, [...(byKey.get(key) ?? []), r]);
   }
   const monthsOf = (rs: CareerRole[]) => {

@@ -127,6 +127,28 @@ describe('describeCareer', () => {
     expect(fixed.roles[0]!.end).toBe(monthIndex(2026, 11));
   });
 
+  test('a role that ended this month, or this year without a month, is not current', () => {
+    const over = describeCareer(
+      { joined: null, educations: [], positions: [role('Left in November', 'A Co', [2020, 1], [2026, 11]), role('Left this year', 'B Co', [2021], [2026])] },
+      NOW,
+    );
+    expect(over.current).toEqual([]);
+    expect(over.roles.find((r) => r.company === 'B Co')).toMatchObject({ approximate: true, endApproximate: true });
+  });
+
+  test('a plain-text role joins the company page with the same name', () => {
+    const mixed = describeCareer(
+      {
+        joined: null,
+        educations: [],
+        positions: [role('Analyst', 'Example Co', [2015, 1], [2015, 12], { companyId: null }), role('Lead', 'Example Co', [2016, 1], [2016, 12], { companyId: 30 })],
+      },
+      NOW,
+    );
+    expect(mixed.companies).toHaveLength(1);
+    expect(mixed.companies[0]).toMatchObject({ months: 24, linked: true });
+  });
+
   test('companies group by company page, so two employers with one name stay apart', () => {
     const twins = describeCareer(
       { joined: null, educations: [], positions: [role('Analyst', 'Example Co', [2015, 1], [2016, 12], { companyId: 10 }), role('Lead', 'Example Co', [2018, 1], [2019, 12], { companyId: 20 })] },
