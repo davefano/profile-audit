@@ -22,9 +22,17 @@ const PAIRS: [keyof ThemeTokens, keyof ThemeTokens][] = [
   ['coral-ink', 'coral'], // the "First" pill
 ];
 
+// Marks that carry meaning in the charts (study, internships, school hatching) need 3:1 on the card.
+const GRAPHICS: [keyof ThemeTokens, keyof ThemeTokens][] = [['dot2', 'card'], ['coral', 'card'], ['ink', 'card']];
+
 describe('theme', () => {
   test.each([['light', LIGHT], ['dark', DARK]] as const)('%s: small text meets 4.5:1', (_name, t) => {
     const failing = PAIRS.map(([fg, bg]) => [`${fg} on ${bg}`, contrast(t[fg], t[bg])] as const).filter(([, r]) => r < 4.5);
+    expect(failing).toEqual([]);
+  });
+
+  test.each([['light', LIGHT], ['dark', DARK]] as const)('%s: chart marks meet 3:1', (_name, t) => {
+    const failing = GRAPHICS.map(([fg, bg]) => [`${fg} on ${bg}`, contrast(t[fg], t[bg])] as const).filter(([, r]) => r < 3);
     expect(failing).toEqual([]);
   });
 

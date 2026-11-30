@@ -16,8 +16,9 @@ const SHORT: Record<Finding['section'], string> = { ...SECTION_LABELS, photo: 'P
 
 function identity(r: AuditResult) {
   const name = r.name ?? r.slug;
+  const url = r.photoUrl && /^https:\/\//.test(r.photoUrl) ? r.photoUrl : null;
   return `<section class="card"><div class="hero">
-    <div class="av">${dotAvatar(name)}</div>
+    <div class="av" aria-hidden="true">${dotAvatar(name)}${url ? `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
     <div class="who"><h1 class="name">${esc(name)}</h1>${r.headline ? `<p class="headline">${esc(r.headline)}</p>` : ''}</div>
   </div></section>`;
 }
@@ -43,14 +44,14 @@ function assessment({ score, level }: AuditReport, improve: Finding[], bonusLeft
 function balance({ score, level }: AuditReport, passed: number, checked: number) {
   if (score == null || !level) return '';
   const row = (label: string, value: string, frac: number) => `<div class="gauge">
-      <div class="spread"><span class="mono dim">${label}</span><b class="mono">${value}</b></div>
+      <div class="spread" aria-hidden="true"><span class="mono dim">${label}</span><b class="mono">${value}</b></div>
       ${dotGauge(frac, `${label}: ${value}`)}
     </div>`;
   return `<section class="card">${row('Score', `${score}/100`, score / 100)}${row('Rules passed', `${passed} of ${checked}`, passed / checked)}</section>`;
 }
 
 /** A card title: the label, a hatch rule, a count. */
-export function heading(title: string, count: number | string = '') {
+function heading(title: string, count: number | string = '') {
   return `<h3 class="sh"><span class="mono">${esc(title)}</span><span class="hatch" aria-hidden="true"></span><span class="mono dim">${esc(String(count))}</span></h3>`;
 }
 

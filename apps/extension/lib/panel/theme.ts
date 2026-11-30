@@ -14,7 +14,7 @@ export interface ThemeTokens {
   ink: string;
   ink2: string;
   ink3: string;
-  /** Dot greys, faintest first: empty grid dots, study and secondary dots, part-filled marks. */
+  /** Dot greys, faintest first: empty grid dots and tracks; faint decoration; study and internship marks (3:1 on card). */
   dot0: string;
   dot1: string;
   dot2: string;
@@ -33,9 +33,9 @@ export const LIGHT: ThemeTokens = {
   ink3: '#5c6067',
   dot0: '#d9dbdf',
   dot1: '#b9bcc2',
-  dot2: '#8d9198',
+  dot2: '#7f838a',
   rule: '#d3d5d9',
-  coral: '#ff6f6f',
+  coral: '#ec5050',
   'coral-ink': '#2a0d0d',
 };
 

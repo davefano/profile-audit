@@ -26,7 +26,7 @@ const MARKUP = `
   </div>
 </header>
 
-<main aria-live="polite">
+<main>
   <div id="state-loading" class="pane hidden" aria-busy="true">
     <section class="card">
       <div class="spread"><span class="mono">Reading</span><span class="mono dim" id="loadingSlug"></span></div>
@@ -47,12 +47,12 @@ const MARKUP = `
   <div id="state-error" class="pane hidden">
     <section class="card empty error">
       <h2>Couldn't read this profile</h2>
-      <p id="errorText"></p>
+      <p id="errorText" role="alert"></p>
       <button id="retry" class="btn">Try again</button>
     </section>
   </div>
 
-  <div id="result" class="pane hidden" role="tabpanel"></div>
+  <div id="result" class="pane hidden" role="tabpanel" tabindex="0"></div>
 </main>
 `;
 
@@ -61,6 +61,8 @@ const STATES = ['state-loading', 'state-empty', 'state-error', 'result'] as cons
 
 function showState(id: (typeof STATES)[number]) {
   for (const s of STATES) $(s).classList.toggle('hidden', s !== id);
+  // Leaving the result: forget it, so a tab click or a resize can't redraw it over another state.
+  if (id !== 'result') shown = null;
 }
 
 /** Results by slug for this panel session, so switching tabs doesn't re-read LinkedIn. */
@@ -84,11 +86,15 @@ const paneWidth = () => $('result').clientWidth || document.body.clientWidth - 2
 
 function drawResult() {
   if (!shown) return;
-  $('result').innerHTML = tab === 'audit' ? renderAudit(shown) : renderCareer(shown.career, paneWidth());
+  // The paged Experience list failed: the profile record's first 10 companies are all there is.
+  const partial = 'positionGroups' in shown.errors;
+  $('result').innerHTML = tab === 'audit' ? renderAudit(shown) : renderCareer(shown.career, paneWidth(), partial);
   $('result').setAttribute('aria-labelledby', `tab-${tab}`);
+  $('result').querySelectorAll<HTMLImageElement>('.av img').forEach((img) => img.addEventListener('error', () => img.remove(), { once: true }));
 }
 
 function selectTab(next: Tab, focus = false) {
+  if (next === tab && $('result').innerHTML) return;
   tab = next;
   try {
     localStorage.setItem(TAB_KEY, next);

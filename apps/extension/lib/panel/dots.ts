@@ -2,6 +2,8 @@
 // gauges and the halftone wash behind the level. Colours are CSS variables, so
 // a colour-scheme change needs no repaint.
 
+import { esc } from './format';
+
 const f1 = (n: number) => n.toFixed(1);
 
 /** A mirrored 5×5 face from a name: the same name always gives the same face. */
@@ -42,7 +44,7 @@ export function dotGauge(frac: number, label: string): string {
     const cx = f1(i * step + step / 2);
     out += i < fill ? `<circle cx="${cx}" cy="6" r="${f1(2.7 - 0.7 * (i / Math.max(1, fill)))}" fill="var(--ink)"/>` : `<circle cx="${cx}" cy="6" r="1.2" fill="var(--dot1)"/>`;
   }
-  return `<svg class="gauge-dots" viewBox="0 0 ${w} 12" preserveAspectRatio="none" role="img" aria-label="${label}">${out}</svg>`;
+  return `<svg class="gauge-dots" viewBox="0 0 ${w} 12" preserveAspectRatio="none" role="img" aria-label="${esc(label)}">${out}</svg>`;
 }
 
 /** Halftone dots, densest in the top-right corner: sits behind the level. */

@@ -14,7 +14,7 @@
   --r: 18px; --pad: 18px; --gutter: 12px;
   color-scheme: light dark;
 }
-:root { --page: #ffffff; --card: #f1f2f4; --inset: #e5e7ea; --ink: #111214; --ink2: #45484d; --ink3: #5c6067; --dot0: #d9dbdf; --dot1: #b9bcc2; --dot2: #8d9198; --rule: #d3d5d9; --coral: #ff6f6f; --coral-ink: #2a0d0d; --glow: rgba(255, 111, 111, .55); }
+:root { --page: #ffffff; --card: #f1f2f4; --inset: #e5e7ea; --ink: #111214; --ink2: #45484d; --ink3: #5c6067; --dot0: #d9dbdf; --dot1: #b9bcc2; --dot2: #7f838a; --rule: #d3d5d9; --coral: #ec5050; --coral-ink: #2a0d0d; --glow: rgba(236, 80, 80, .5); }
 @media (prefers-color-scheme: dark) {
   :root { --page: #0c0d0f; --card: #18191c; --inset: #222429; --ink: #eceef1; --ink2: #b7bbc1; --ink3: #959ba3; --dot0: #2a2c31; --dot1: #3d4047; --dot2: #6a6f78; --rule: #2e3136; --coral: #ff7a7a; --coral-ink: #2a0d0d; --glow: rgba(255, 122, 122, .45); }
 }
@@ -39,6 +39,9 @@ svg { display: block; width: 100%; height: auto; overflow: visible; }
 svg text { font-family: var(--mono); font-size: 9.5px; text-transform: uppercase; fill: var(--ink3); }
 svg text.ink { fill: var(--ink); }
 svg text.pixel { font-family: var(--pixel); font-size: 30px; text-transform: none; fill: var(--ink); }
+/* Career chart definitions: rendered (so url(#…) resolves) but takes no space. */
+svg.defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* --- header: name, re-run, the tabs ----------------------------------------- */
 .top { position: sticky; top: 0; z-index: 10; background: var(--page); padding: 12px var(--gutter) 8px; }
@@ -74,6 +77,7 @@ b.mono { font-weight: 600; }
 .spread { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; }
 .h > .mono:first-child, .spread > .mono:not(.dim) { color: var(--ink); font-weight: 500; }
+h2.mono { margin: 0; }
 .sh { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; margin: 0 0 12px; }
 .sh .mono:first-child { color: var(--ink); font-weight: 500; }
 .big { font: 600 28px/1.05 var(--sans); letter-spacing: -.035em; margin: 10px 0 14px; }
@@ -84,7 +88,6 @@ b.mono { font-weight: 600; }
 .note, .nc { font-size: 12.5px; color: var(--ink2); text-wrap: pretty; }
 .nc { padding: 0 4px; }
 .foot { padding: 2px 4px 0; }
-.block + .block { margin-top: 0; }
 .block svg { margin-top: 6px; }
 
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 12px; }
@@ -97,18 +100,20 @@ b.mono { font-weight: 600; }
 .legend i.bar { width: 16px; height: 9px; border-radius: 5px; background: var(--ink); }
 .legend i.bar.side { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink); }
 .legend i.bar.intern { background: var(--dot2); }
-.legend i.bar.study { height: 4px; background: var(--dot1); }
+.legend i.bar.study { height: 4px; background: var(--dot2); }
 .legend i.bar.school { width: 14px; border-radius: 3px; background: repeating-linear-gradient(-60deg, var(--dot2) 0 1.2px, transparent 1.2px 3.5px); box-shadow: inset 0 0 0 1px var(--dot2); }
 .legend i.now { width: 9px; height: 9px; border-radius: 50%; background: var(--coral); box-shadow: 0 0 6px var(--glow); }
 .legend i.hollow { width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink); }
 .legend i.dot { width: 9px; height: 9px; border-radius: 50%; }
-.legend i.dot.study { background: var(--dot1); }
+.legend i.dot.study { background: var(--dot2); }
 .legend i.dot.one { background: var(--ink2); }
 .legend i.dot.two { width: 11px; height: 11px; background: var(--ink); }
 
 /* --- Audit tab ----------------------------------------------------------------- */
 .hero { display: grid; grid-template-columns: 56px 1fr; gap: 12px; align-items: center; }
-.av { width: 56px; height: 56px; border-radius: 14px; background: var(--page); padding: 4px; }
+.av { position: relative; width: 56px; height: 56px; border-radius: 14px; background: var(--page); padding: 4px; overflow: hidden; }
+/* The LinkedIn photo sits over the name avatar; if it fails to load, the panel removes it. */
+.av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .who { min-width: 0; }
 .name { font: 600 17px/1.25 var(--sans); letter-spacing: -.02em; text-wrap: balance; }
 .headline { color: var(--ink2); font-size: 13px; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

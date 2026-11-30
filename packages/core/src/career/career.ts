@@ -1,6 +1,7 @@
 // Describes a career from the Experience and Education sections: dates,
 // tenure, overlaps, gaps. Pure: ProfileFacts in, plain data out. It describes
-// and never judges; nothing here feeds the audit score.
+// and never judges; nothing here feeds the audit score. It never throws on odd
+// dates: a date it can't place is left out and listed, never guessed.
 
 import type { Education, Position, ProfileFacts, YearMonth } from '../linkedin/profile/facts';
 
@@ -18,14 +19,15 @@ export type RoleKind = 'work' | 'side' | 'intern';
 export interface CareerRole {
   title: string | null;
   company: string | null;
-  /** Links to a LinkedIn company page. */
-  linked: boolean;
+  /** The LinkedIn company page, when the role links to one. */
+  companyId: number | null;
   location: string | null;
   employmentType: string | null;
   kind: RoleKind;
   start: MonthIndex;
-  /** Inclusive. The current month for a current role. */
+  /** Inclusive, and never past the current month. */
   end: MonthIndex;
+  /** No end date, or an end date that hasn't come yet. */
   current: boolean;
   /** The start had a year but no month, so it's drawn from January. */
   approximate: boolean;
@@ -38,10 +40,11 @@ export interface CareerCompany {
   end: MonthIndex;
   /** Months with at least one role here, overlaps counted once. */
   months: number;
+  /** Months with a main role here: what average and longest count. */
+  mainMonths: number;
   current: boolean;
+  /** At least one role here links to a LinkedIn company page. */
   linked: boolean;
-  /** Has at least one main role (not only side work or internships). */
-  main: boolean;
 }
 
 export interface CareerSchool {
@@ -49,7 +52,17 @@ export interface CareerSchool {
   degree: string | null;
   field: string | null;
   start: MonthIndex;
+  /** Inclusive, and never past the current month. */
   end: MonthIndex;
+}
+
+/** A school as the Record lists it: every entry, drawable or not. */
+export interface CareerEducation {
+  name: string;
+  degree: string | null;
+  field: string | null;
+  /** The end year as given, even when it's still ahead. */
+  endYear: number | null;
 }
 
 export interface Career {
@@ -59,11 +72,14 @@ export interface Career {
   firstYear: number;
   /** Dated roles, oldest first. */
   roles: CareerRole[];
-  /** Roles without a start date: listed, but left out of every chart. */
-  undated: { title: string | null; company: string | null }[];
-  /** Companies, oldest first. */
+  /** Roles left out of the charts: no start date, a start still ahead, or an end before the start. */
+  leftOut: { title: string | null; company: string | null }[];
+  /** Companies, oldest first. Grouped by LinkedIn company page when there is one, else by name. */
   companies: CareerCompany[];
+  /** Schools with dates, drawn on the charts. */
   schools: CareerSchool[];
+  /** Every education entry, for the Record. */
+  education: CareerEducation[];
   /** First month of the first dated role. Null when no role has dates. */
   firstRole: MonthIndex | null;
   /** Months from the first role to now, inclusive. */
@@ -72,11 +88,11 @@ export interface Career {
   worked: number;
   /** Months with two or more roles at once. */
   overlapping: number;
-  /** Runs of 2+ months without a role, after the first main role. */
+  /** Runs of 2+ months without a role, after the first main role (or the first role, if none is main). */
   gaps: { start: MonthIndex; months: number }[];
   /** Average months at a company, main roles only. Null without one. */
   averageMonths: number | null;
-  /** The company with the most months, main roles only. */
+  /** The company with the most main-role months. */
   longest: CareerCompany | null;
   /** Roles held now. */
   current: CareerRole[];
@@ -91,9 +107,6 @@ export interface Career {
 }
 
 export const monthIndex = (year: number, month: number) => year * 12 + month - 1;
-export const startIndex = (d: YearMonth) => monthIndex(d.year, d.month ?? 1);
-/** A year-only end counts to December of that year. */
-export const endIndex = (d: YearMonth) => monthIndex(d.year, d.month ?? 12);
 
 const SIDE_TYPES = new Set(['Part-time', 'Self-employed', 'Freelance', 'Contract']);
 
@@ -104,61 +117,94 @@ export function roleKind(p: Pick<Position, 'title' | 'employmentType'>): RoleKin
   return 'work';
 }
 
-/** "Greater New York City Area" and "New York, United States" are both "New York". */
-export function cityOf(location: string): string {
-  return location.replace(/^Greater /, '').replace(/ City Area$| Area$/, '').split(',')[0]!.trim();
+/** "Greater New York City Area" and "New York, United States" are both "New York". Null when nothing is left. */
+export function cityOf(location: string): string | null {
+  const c = location.split(',')[0]!.trim().replace(/^Greater /, '').replace(/ City Area$| Area$/, '').trim();
+  return c && c !== 'Area' ? c : null;
 }
 
 /** A school's label: its name, or its degree or field when LinkedIn gave no name. */
 export const schoolName = (e: Pick<Education, 'school' | 'degree' | 'field'>) => e.school ?? e.degree ?? e.field ?? 'School';
 
+/**
+ * A payload date we can place: an integer year in a sane range and, if given,
+ * an integer month 1–12 (a bad month is treated as missing). Null otherwise.
+ */
+function clean(d: YearMonth | null, nowYear: number): YearMonth | null {
+  if (!d || !Number.isInteger(d.year) || d.year < 1900 || d.year > nowYear + 50) return null;
+  return Number.isInteger(d.month) && d.month! >= 1 && d.month! <= 12 ? { year: d.year, month: d.month } : { year: d.year };
+}
+const startOf = (d: YearMonth) => monthIndex(d.year, d.month ?? 1);
+/** A year-only end counts to December of that year. */
+const endOf = (d: YearMonth) => monthIndex(d.year, d.month ?? 12);
+
 export function describeCareer(facts: Pick<ProfileFacts, 'positions' | 'educations' | 'joined'>, now = Date.now()): Career {
   const d = new Date(now);
-  const nowI = monthIndex(d.getUTCFullYear(), d.getUTCMonth() + 1);
+  const nowYear = d.getUTCFullYear();
+  const nowI = monthIndex(nowYear, d.getUTCMonth() + 1);
 
-  const roles: CareerRole[] = facts.positions
-    .filter((p): p is Position & { start: YearMonth } => p.start != null)
-    .map((p) => ({
+  const roles: CareerRole[] = [];
+  const leftOut: Career['leftOut'] = [];
+  for (const p of facts.positions) {
+    const start = clean(p.start, nowYear);
+    const end = clean(p.end, nowYear);
+    const s = start ? startOf(start) : null;
+    const e = end ? endOf(end) : null;
+    // No usable start, a start still ahead, an unusable end, or an end before the start: can't be drawn.
+    if (!start || s == null || s > nowI || (p.end && !end) || (e != null && e < s)) {
+      leftOut.push({ title: p.title, company: p.company });
+      continue;
+    }
+    roles.push({
       title: p.title,
       company: p.company,
-      linked: p.companyId != null,
+      companyId: p.companyId,
       location: p.location,
       employmentType: p.employmentType,
       kind: roleKind(p),
-      start: startIndex(p.start),
-      end: Math.min(p.end ? endIndex(p.end) : nowI, nowI),
-      current: !p.end,
-      approximate: p.start.month == null,
-    }))
-    .filter((r) => r.start <= r.end)
-    .sort((a, b) => a.start - b.start);
-  const undated = facts.positions.filter((p) => p.start == null).map((p) => ({ title: p.title, company: p.company }));
-
-  const schools: CareerSchool[] = facts.educations
-    .filter((e): e is Education & { start: YearMonth } => e.start != null)
-    .map((e) => ({ name: schoolName(e), degree: e.degree, field: e.field, start: startIndex(e.start), end: Math.min(e.end ? endIndex(e.end) : nowI, nowI) }))
-    .filter((e) => e.start <= e.end)
-    .sort((a, b) => a.start - b.start);
-
-  const byName = new Map<string, CareerRole[]>();
-  for (const r of roles) {
-    const key = r.company ?? r.title ?? 'Unknown';
-    byName.set(key, [...(byName.get(key) ?? []), r]);
+      start: s,
+      end: Math.min(e ?? nowI, nowI),
+      current: e == null || e >= nowI,
+      approximate: start.month == null,
+    });
   }
-  const companies: CareerCompany[] = [...byName].map(([name, rs]) => {
+  roles.sort((a, b) => a.start - b.start);
+
+  const schools: CareerSchool[] = [];
+  const education: CareerEducation[] = [];
+  for (const ed of facts.educations) {
+    const start = clean(ed.start, nowYear);
+    const end = clean(ed.end, nowYear);
+    education.push({ name: schoolName(ed), degree: ed.degree, field: ed.field, endYear: end?.year ?? null });
+    if (!start || startOf(start) > nowI) continue;
+    // No end date: count the start year only, rather than studying until today.
+    const e = end ? endOf(end) : endOf({ year: start.year });
+    if (e < startOf(start)) continue;
+    schools.push({ name: schoolName(ed), degree: ed.degree, field: ed.field, start: startOf(start), end: Math.min(e, nowI) });
+  }
+  schools.sort((a, b) => a.start - b.start);
+
+  // One employer per LinkedIn company page; roles without one group by name.
+  const byKey = new Map<string, CareerRole[]>();
+  for (const [i, r] of roles.entries()) {
+    const key = r.companyId != null ? `id:${r.companyId}` : `name:${r.company ?? r.title ?? `role ${i}`}`;
+    byKey.set(key, [...(byKey.get(key) ?? []), r]);
+  }
+  const monthsOf = (rs: CareerRole[]) => {
     const held = new Set<number>();
     for (const r of rs) for (let m = r.start; m <= r.end; m++) held.add(m);
-    return {
-      name,
-      roles: rs,
-      start: Math.min(...rs.map((r) => r.start)),
-      end: Math.max(...rs.map((r) => r.end)),
-      months: held.size,
-      current: rs.some((r) => r.current),
-      linked: rs.some((r) => r.linked),
-      main: rs.some((r) => r.kind === 'work'),
-    };
-  });
+    return held.size;
+  };
+  const companies: CareerCompany[] = [...byKey.values()].map((rs) => ({
+    name: rs.find((r) => r.company)?.company ?? rs[0]!.title ?? 'Unknown',
+    roles: rs,
+    start: Math.min(...rs.map((r) => r.start)),
+    end: Math.max(...rs.map((r) => r.end)),
+    months: monthsOf(rs),
+    mainMonths: monthsOf(rs.filter((r) => r.kind === 'work')),
+    current: rs.some((r) => r.current),
+    linked: rs.some((r) => r.companyId != null),
+  }));
   companies.sort((a, b) => a.start - b.start);
 
   const firstYear = Math.floor(Math.min(nowI, ...roles.map((r) => r.start), ...schools.map((e) => e.start)) / 12);
@@ -168,12 +214,11 @@ export function describeCareer(facts: Pick<ProfileFacts, 'positions' | 'educatio
   for (const e of schools) for (let m = e.start; m <= e.end; m++) months[m - from]!.study = true;
 
   const gaps: Career['gaps'] = [];
-  const firstMain = roles.find((r) => r.kind === 'work');
-  if (firstMain) {
+  const gapsFrom = (roles.find((r) => r.kind === 'work') ?? roles[0])?.start;
+  if (gapsFrom != null) {
     let run = 0;
-    for (let m = firstMain.start; m <= nowI + 1; m++) {
-      const idle = m <= nowI && months[m - from]!.work === 0;
-      if (idle) run++;
+    for (let m = gapsFrom; m <= nowI + 1; m++) {
+      if (m <= nowI && months[m - from]!.work === 0) run++;
       else {
         if (run >= 2) gaps.push({ start: m - run, months: run });
         run = 0;
@@ -181,12 +226,11 @@ export function describeCareer(facts: Pick<ProfileFacts, 'positions' | 'educatio
     }
   }
 
-  const main = companies.filter((c) => c.main);
+  const main = companies.filter((c) => c.mainMonths > 0);
   const cities: string[] = [];
   for (const r of roles) {
-    if (!r.location) continue;
-    const c = cityOf(r.location);
-    if (cities[cities.length - 1] !== c) cities.push(c);
+    const c = r.location && cityOf(r.location);
+    if (c && cities[cities.length - 1] !== c) cities.push(c);
   }
   const types: Record<string, number> = {};
   for (const r of roles) {
@@ -199,16 +243,17 @@ export function describeCareer(facts: Pick<ProfileFacts, 'positions' | 'educatio
     now: nowI,
     firstYear,
     roles,
-    undated,
+    leftOut,
     companies,
     schools,
+    education,
     firstRole,
     span: firstRole == null ? 0 : nowI - firstRole + 1,
     worked: months.filter((m) => m.work > 0).length,
     overlapping: months.filter((m) => m.work > 1).length,
     gaps,
-    averageMonths: main.length ? Math.round(main.reduce((n, c) => n + c.months, 0) / main.length) : null,
-    longest: main.reduce<CareerCompany | null>((a, c) => (!a || c.months > a.months ? c : a), null),
+    averageMonths: main.length ? Math.round(main.reduce((n, c) => n + c.mainMonths, 0) / main.length) : null,
+    longest: main.reduce<CareerCompany | null>((a, c) => (!a || c.mainMonths > a.mainMonths ? c : a), null),
     current: roles.filter((r) => r.current),
     cities,
     types,
