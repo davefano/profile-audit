@@ -27,8 +27,9 @@ function duration(months: number) {
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, Math.max(1, max - 1))}…` : s);
 /** Characters of 9.5px Geist Mono that fit in `px`. */
 const fits = (px: number) => Math.max(4, Math.floor(px / 5.8));
-/** CJK and other full-width characters take about two mono cells. */
-const cells = (s: string) => [...s].reduce((n, ch) => n + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/.test(ch) ? 2 : 1), 0);
+/** CJK and other full-width characters take about two mono cells (including CJK extensions past U+FFFF). */
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u;
+const cells = (s: string) => [...s].reduce((n, ch) => n + (WIDE.test(ch) ? 2 : 1), 0);
 /** Shorten a label to fit `px`, counting wide characters as two cells. */
 function clipTo(s: string, px: number) {
   const max = fits(px);

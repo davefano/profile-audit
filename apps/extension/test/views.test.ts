@@ -95,6 +95,13 @@ describe('renderCareer', () => {
     expect([...label].reduce((n, ch) => n + (ch.charCodeAt(0) > 0x2e80 ? 2 : 1), 0) * 5.8).toBeLessThanOrEqual(264 - 2 * 5.8 - 12);
   });
 
+  test('CJK characters past U+FFFF count double too', () => {
+    const c = describeCareer({ joined: null, educations: [], positions: [role('Designer', '𠮷'.repeat(30), [2020, 1], [2020, 1])] }, NOW);
+    const label = renderCareer(c, 300).match(/<text x="0\.0" y="14\.0" class="ink">([^<]*)<\/text>/)?.[1] ?? '';
+    expect(label.endsWith('…')).toBe(true);
+    expect([...label].length).toBeLessThan(25);
+  });
+
   test('a partial Experience read says so', () => {
     const c = describeCareer({ joined: null, educations: [], positions: [role('A', 'Co', [2015, 1], null)] }, NOW);
     expect(renderCareer(c, 360, true)).toContain('Experience only partly loaded');
