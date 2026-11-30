@@ -19,10 +19,16 @@ export function postIdAt(ms: number): string {
   return ((BigInt(ms) << 22n) | 1234n).toString();
 }
 
-/** About lines the way the cards above Activity render them: a <br> before every line but the first. */
-function rscLines(lines: string[]): string {
+/**
+ * About lines the way the cards above Activity render them: a <br> before every
+ * line but the first. `deferred` sends every line after the first as a reference
+ * to a later row, as LinkedIn does for long About sections.
+ */
+function rscLines(lines: string[], deferred = false): string {
   const rows = lines.map((t, i) => ['$', '$7', String(i), { children: [i ? ['$', 'br', null, {}] : null, t] }]);
-  return `40:${JSON.stringify(['$', 'p', null, { children: [rows] }])}`;
+  if (!deferred) return `40:${JSON.stringify(['$', 'p', null, { children: [rows] }])}`;
+  const later = rows.slice(1).map((r, i) => `${(0x50 + i).toString(16)}:${JSON.stringify(r)}`);
+  return [`40:${JSON.stringify(['$', 'p', null, { children: [[rows[0], ...rows.slice(1).map((_, i) => `$L${(0x50 + i).toString(16)}`)]] }])}`, ...later].join('\n');
 }
 
 /** Serialize text nodes the way an RSC flight stream does. */
@@ -87,6 +93,8 @@ export interface FakeProfile {
   featured?: boolean | null;
   /** About as the card renders it, line by line; defaults to the summary split on newlines. */
   aboutCardLines?: string[];
+  /** Send every About line after the first as a later row, as LinkedIn does for long sections. */
+  aboutCardDeferred?: boolean;
   /** Recommendations received; null drops the payload. */
   recommendations?: number | null;
   /** Endorsement count per skill in the skills details list; null drops the payload. */
@@ -239,7 +247,7 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
   const aboveActivityCard =
     p.featured === null
       ? undefined
-      : [rsc(['About']), ...(aboutLines.length ? [rscLines(aboutLines)] : []), ...(p.featured ? [rsc(['Featured', 'How we cut checkout latency', 'Article'])] : [])].join('\n');
+      : [rsc(['About']), ...(aboutLines.length ? [rscLines(aboutLines, p.aboutCardDeferred)] : []), ...(p.featured ? [rsc(['Featured', 'How we cut checkout latency', 'Article'])] : [])].join('\n');
   const skillCount = p.skillsTotal ?? p.skills ?? 3;
   const recommendations =
     p.recommendations === null

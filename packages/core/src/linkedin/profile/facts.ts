@@ -363,23 +363,32 @@ export function commentIds(html: string): string[] {
 export function parseAboutLines(rsc: string): string[] | null {
   const from = rsc.indexOf('"children":["About"]');
   if (from < 0) return null;
+  // Long About sections send the first line inline and the rest as references
+  // ("$L16") to rows sent later in the stream ("16:[…]"); put those rows in place.
+  const rows = new Map([...rsc.matchAll(/^([0-9a-f]+):(\[.*)$/gm)].map((m) => [m[1]!, m[2]!]));
+  const text = rsc.slice(from).replace(/"\$L([0-9a-f]+)"/g, (ref, id: string) => rows.get(id) ?? ref);
   const re = /\["\$","\$\w+","\d+",\{"children":\[(null|\["\$","br",null,\{\}\]),"((?:[^"\\]|\\.)*)"\]\}\]/g;
-  re.lastIndex = from;
   const lines: string[] = [];
   let end = -1;
-  for (let m = re.exec(rsc); m; m = re.exec(rsc)) {
+  for (let m = re.exec(text); m; m = re.exec(text)) {
     if (end >= 0 && m.index - end > 2) break; // a gap: the run of lines is over
-    let text: string;
+    let line: string;
     try {
-      text = JSON.parse(`"${m[2]}"`) as string;
+      line = JSON.parse(`"${m[2]}"`) as string;
     } catch {
       break;
     }
-    if (m[1] === 'null' && lines.length) lines[lines.length - 1] += text;
-    else lines.push(text);
+    if (m[1] === 'null' && lines.length) lines[lines.length - 1] += line;
+    else lines.push(line);
     end = m.index + m[0].length;
   }
   return lines.length ? lines : null;
+}
+
+/** Whether the card's lines hold all of the About text, not just its first lines. */
+function coversSummary(lines: string[], summary: string): boolean {
+  const chars = (s: string) => s.replace(/\s/g, '').length;
+  return chars(lines.join('')) >= 0.9 * chars(summary);
 }
 
 /** The "6 endorsements", "1 endorsement" lines in the skills details list: one per endorsed skill. */
@@ -421,11 +430,9 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
   const skillNames = snap.payloads.skills != null ? parseSkillNames(snap.payloads.skills) : null;
   const summary = full?.summary ?? null;
   // The profile API sometimes drops About's line breaks; the card keeps them.
-  const summaryLines = summary?.includes('\n')
-    ? summary.split('\n')
-    : snap.payloads.aboveActivityCard != null
-      ? parseAboutLines(snap.payloads.aboveActivityCard)
-      : null;
+  const cardLines = snap.payloads.aboveActivityCard != null ? parseAboutLines(snap.payloads.aboveActivityCard) : null;
+  // When the card's lines fall short of the text, the About rules guess the breaks instead.
+  const summaryLines = summary?.includes('\n') ? summary.split('\n') : cardLines && summary && coversSummary(cardLines, summary) ? cardLines : null;
 
   const profileId = full?.profileId ?? snap.profileId ?? profileIdFromUrn(resolved?.entityUrn);
   const memberId = full?.memberId ?? memberIdFromProfileId(profileId);

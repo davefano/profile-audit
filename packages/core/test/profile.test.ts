@@ -104,6 +104,12 @@ describe('extractProfileFacts', () => {
   test('reads About lines from the card, keeping blank lines between paragraphs', () => {
     const f = extractProfileFacts(fakeSnapshot({ summary: 'One.Two.', aboutCardLines: ['One.', '', 'Two.'] }), NOW);
     expect(f.summaryLines).toEqual(['One.', '', 'Two.']);
+    // Long sections send lines after the first as later rows.
+    const lines = ['First line.', 'Second line, 40% faster.', '', 'Third line.'];
+    const deferred = extractProfileFacts(fakeSnapshot({ summary: lines.join(''), aboutCardLines: lines, aboutCardDeferred: true }), NOW);
+    expect(deferred.summaryLines).toEqual(lines);
+    // Lines that hold only part of the text aren't used, so the rules guess the breaks instead.
+    expect(extractProfileFacts(fakeSnapshot({ summary: lines.join(''), aboutCardLines: lines.slice(0, 1) }), NOW).summaryLines).toBeNull();
     // When the API text keeps its breaks, it's used as is.
     expect(extractProfileFacts(fakeSnapshot({ summary: 'One.\nTwo.' }), NOW).summaryLines).toEqual(['One.', 'Two.']);
   });
