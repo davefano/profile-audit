@@ -1,17 +1,18 @@
 # Architecture
 
-Two layers, kept apart so each can change without the other.
+Layers, kept apart so each can change without the others.
 
 ```
 packages/core/src/
   linkedin/     data layer: fetch, parse, describe a profile. Never judges anything.
   audit/        rules: ProfileFacts in, findings out. Never fetches.
+  career/       Experience and Education as dates and tenure. Never fetches, never scores.
 
 apps/extension/lib/
   runtime.ts    typed messaging between extension contexts
   linkedin/     the extension's LinkedIn bridge (feature-free)
   audit/        the audit feature: read the active profile, run the rules
-  panel/        the UI
+  panel/        the UI: an Audit tab and a Career tab over one read
 ```
 
 `packages/core/test/layers.test.ts` fails if `src/linkedin` imports anything
@@ -127,6 +128,44 @@ role media toward `extras.featured`.
 The profile API sometimes drops About's line breaks; `summaryLines` takes the
 card's lines then, and the About rules fall back to reading "sentence.Capital"
 as a break only when neither source kept them (`aboutLines()` in `rules.ts`).
+
+## The career description (`@profile-audit/core/career`)
+
+`describeCareer(facts, now)` turns `positions` and `educations` into a
+`Career`: dated roles grouped by company, schools, months in work, overlaps,
+gaps of two months or more, average and longest stay, cities, and a per-month
+grid from the first year to now. It reads the same capture as the audit (no
+extra requests) and feeds nothing into the score; the Career tab describes,
+it doesn't judge. `packages/core/test/layers.test.ts` holds it to the same
+rule as the audit: its own files and the profile facts types only.
+
+- A role is `work`, `side` (Part-time, Self-employed, Freelance or Contract)
+  or `intern`. LinkedIn often leaves the employment type empty, so
+  "freelance" and "intern" are also read from the title.
+- Average and longest count companies with a main (`work`) role only, so a
+  part-time board seat or an internship doesn't win "longest".
+- Dates are months. A year-only start counts from January, a year-only end to
+  December. A role without a start date is listed under the charts as left
+  out, never guessed.
+- A school without a name (LinkedIn sometimes returns none) is labelled by its
+  degree or field.
+
+## The panel (`apps/extension/lib/panel`)
+
+Two tabs over one read. **Audit** (`views.ts`): identity, the level, the
+score and rules-passed gauges, Suggestions, Bonus, Looks good, On the profile.
+**Career** (`career.ts`): year rings (a ring per year, an arc per month in
+work), tenure numbers, a timeline with the current role on top, title
+changes within a company, every month, and the record table. Loading, empty
+and error states cover both tabs.
+
+The look is grey cards on white, near-black in a dark colour scheme (it
+follows the system; there is no picker). `theme.ts` holds both token sets and
+`test/theme.test.ts` checks that `panel.css` matches them and that small text
+reaches 4.5:1. Status is drawn by shape: solid passes, hollow is a
+suggestion or side work. Coral is the only hue, used for the first suggestion
+and for "now". Career charts draw at 1:1 with the card's width and redraw when
+the side panel is resized, so their labels stay legible.
 
 ## Planned: AI suggestions
 

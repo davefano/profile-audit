@@ -1,6 +1,7 @@
 // The audit feature: read the profile in the active tab and run the rules on it.
 
 import { auditProfile, type AuditReport } from '@profile-audit/core/audit';
+import { describeCareer, type Career } from '@profile-audit/core/career';
 import type { ProfileFacts } from '@profile-audit/core/linkedin';
 import { activeLinkedInTab, linkedin } from '@/lib/linkedin/client';
 
@@ -15,6 +16,8 @@ export interface AuditResult {
   errors: Record<string, string>;
   /** What the profile has, shown beside the findings. */
   details: ProfileDetails;
+  /** Experience and Education as dates, for the Career tab. Null when the profile record didn't load. */
+  career: Career | null;
 }
 
 /** Counts and settings read from the profile; null where that part didn't load. */
@@ -64,5 +67,6 @@ export async function auditActiveProfile(): Promise<AuditResult | null> {
     report: auditProfile(facts, capturedAt),
     errors,
     details: details(facts),
+    career: facts.profileLoaded ? describeCareer(facts, capturedAt) : null,
   };
 }
