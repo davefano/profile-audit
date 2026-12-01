@@ -2,7 +2,7 @@
 // read. Every field may be null: LinkedIn changes
 // shape, and any single request can fail.
 
-import { mediaUploadedAt } from '../html';
+import { mediaUploadedAt, safeDecode } from '../html';
 import { estimateJoinedAt } from '../join-estimate';
 import { memberIdFromProfileId, memberIdFromUrn, postTimestampMs, profileIdFromUrn } from '../ids';
 import { parseCountText, postIds, rscTexts } from '../rsc';
@@ -63,11 +63,19 @@ export interface ProfileFacts {
   photo: { present: boolean; uploadedAt: number | null } | null;
   background: { present: boolean; uploadedAt: number | null } | null;
   positions: Position[];
+  /**
+   * Whether `positions` is every role: the Experience pages loaded with every
+   * company and every role in each. When false, `positions` may be the full
+   * profile's first 10 companies.
+   */
+  positionsComplete: boolean;
   educations: Education[];
   /** Skill names included in the profile payload (LinkedIn returns a subset). */
   skills: string[];
   /** How many skills the profile lists in all: the collection's total, which counts past the subset above. */
   skillCount: number;
+  /** Certification names in the profile payload; it may leave some out, see `sections.certifications`. */
+  certificationNames: string[];
   /** Entries in the optional sections, counted. All 0 when the profile record didn't load. */
   sections: Sections;
   followers: number | null;
@@ -111,6 +119,8 @@ export interface ProfileFacts {
   recommendationsReceived: number | null;
   /** Endorsements summed over every skill. Null when they didn't load. */
   endorsements: number | null;
+  /** Skills with at least one endorsement. Null when they didn't load. */
+  endorsedSkills: number | null;
 }
 
 export interface Sections {
@@ -166,6 +176,16 @@ function imageUrl(pic: any): string | null {
   return typeof v?.rootUrl === 'string' && typeof seg === 'string' ? v.rootUrl + seg : null;
 }
 
+/** Some Position entities are bare references (an entityUrn and nothing else); they aren't roles. */
+const isRole = (e: Entity) => !!(e.title || e.companyName || e.dateRange);
+
+/** Both lists' roles, each once (by title, company and start); the first list's copy wins. */
+function mergeRoles(a: Position[], b: Position[]): Position[] {
+  const key = (p: Position) => JSON.stringify([p.title, p.company, p.start]);
+  const seen = new Set(a.map(key));
+  return [...a, ...b.filter((p) => !seen.has(key(p)))];
+}
+
 /** Roles in a payload, keeping only the owner's (child URNs embed the owner's profile ID). */
 function parsePositions(included: Entity[], pid: string | null): Position[] {
   const byUrn = new Map(included.filter((e) => typeof e.entityUrn === 'string').map((e) => [e.entityUrn as string, e]));
@@ -173,8 +193,9 @@ function parsePositions(included: Entity[], pid: string | null): Position[] {
   return (
     included
       .filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Position') && own(e))
-      // Some Position entities are bare references (an entityUrn and nothing else); they aren't roles.
-      .filter((x) => x.title || x.companyName || x.dateRange)
+      .filter(isRole)
+      // Pages can repeat an entity; keep each role once.
+      .filter((e, i, all) => typeof e.entityUrn !== 'string' || all.findIndex((x) => x.entityUrn === e.entityUrn) === i)
       .map((x) => ({
         title: str(x.title),
         company: str(x.companyName),
@@ -245,6 +266,7 @@ function parseFullProfile(json: unknown, want: { profileId: string | null; slug:
     })),
     skills: byType('.identity.profile.Skill').map((x) => str(x.name)).filter((x): x is string => !!x),
     skillCount: count('*profileSkills', '.identity.profile.Skill'),
+    certificationNames: byType('.identity.profile.Certification').map((x) => str(x.name)?.trim()).filter((x): x is string => !!x),
     sections: {
       certifications: count('*profileCertifications', '.identity.profile.Certification'),
       projects: count('*profileProjects', '.identity.profile.Project'),
@@ -258,26 +280,71 @@ function parseFullProfile(json: unknown, want: { profileId: string | null; slug:
   };
 }
 
-/** Read the About-this-member dialog's label/value text pairs. */
+/** The profile ID of `slug` in a full-profile payload, for when the slug didn't resolve. */
+export function profileIdInFullProfile(json: unknown, slug: string): string | null {
+  const profiles = includedOf(json).filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Profile'));
+  const want = safeDecode(slug).toLowerCase();
+  const p = profiles.find((e) => typeof e.publicIdentifier === 'string' && e.publicIdentifier.toLowerCase() === want) ?? (profiles.length === 1 ? profiles[0] : undefined);
+  return profileIdFromUrn(p?.entityUrn);
+}
+
+/**
+ * Whether the Experience pages hold every company group, and every role in
+ * each: a group lists up to 20 roles inline and says how many it has, and
+ * each role it lists must have come through as a role, not a bare reference.
+ */
+export function positionPagesComplete(pages: unknown[]): boolean {
+  const totals = pages.map((p) => (p as { data?: { paging?: { total?: unknown } } } | null)?.data?.paging?.total);
+  if (!totals.length || !totals.every((t) => typeof t === 'number')) return false;
+  const total = Math.max(...(totals as number[]));
+  const included = pages.flatMap(includedOf);
+  const byUrn = new Map(included.filter((e) => typeof e.entityUrn === 'string').map((e) => [e.entityUrn as string, e]));
+  const roleUrns = new Set(
+    included.filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Position') && typeof e.entityUrn === 'string' && isRole(e)).map((e) => e.entityUrn),
+  );
+  const groups = [...new Map(included.filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.PositionGroup')).map((g) => [g.entityUrn, g])).values()];
+  if (groups.length < total) return false;
+  return groups.every((g) => {
+    const roles = byUrn.get(g['*profilePositionInPositionGroup']);
+    const listed = roles?.['*elements'];
+    return (
+      typeof roles?.paging?.total === 'number' && Array.isArray(listed) && new Set(listed).size >= roles.paging.total && listed.every((u: unknown) => roleUrns.has(u))
+    );
+  });
+}
+
+/** Verifications LinkedIn names by kind, without a "Verified…" line. */
+const VERIFICATION_KINDS = new Set(['Identity', 'Workplace', 'Education']);
+
+/**
+ * Read the About-this-member dialog's label/value text pairs. Null when its
+ * English headings aren't there (another language, or a new layout), so a
+ * missing label reads as unknown rather than absent.
+ */
 export function parseAbout(rsc: string) {
   const t = rscTexts(rsc);
+  if (!t.includes('Joined LinkedIn') || !t.includes('Verifications')) return null;
   const after = (label: string) => {
     const i = t.indexOf(label);
     return i >= 0 ? (t[i + 1] ?? null) : null;
   };
-  const verifications: string[] = [];
+  // Each verification is a label, followed by how it was verified ("Verified using…"),
+  // or one of LinkedIn's own kinds on its own ("Identity"). Anything else, or a list
+  // that doesn't end in "Learn more", is a layout we don't know.
   const vStart = t.indexOf('Verifications');
-  if (vStart >= 0) {
-    const vEnd = t.findIndex((s, i) => i > vStart && /^Learn more/i.test(s));
-    const items = t.slice(vStart + 1, vEnd > 0 ? vEnd : undefined);
-    for (let i = 0; i < items.length; i++) {
-      if (/have any verifications/i.test(items[i]!)) break;
-      if (/^Verified/i.test(items[i + 1] ?? '')) {
-        verifications.push(`${items[i]}: ${items[i + 1]}`);
-        i++;
-      }
-    }
+  const vEnd = t.findIndex((s, i) => i > vStart && /^Learn more/i.test(s));
+  if (vEnd < 0) return null;
+  const items = t.slice(vStart + 1, vEnd);
+  const none = items.some((s) => /have any verifications/i.test(s));
+  const verifications: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const label = items[i]!;
+    if (/^Verified/i.test(label)) continue; // a detail line with no label above it
+    if (/^Verified/i.test(items[i + 1] ?? '')) verifications.push(`${label}: ${items[++i]}`);
+    else if (VERIFICATION_KINDS.has(label)) verifications.push(label);
   }
+  // Rows and the "no verifications" line together, or neither, is a layout we don't know.
+  if (none === verifications.length > 0) return null;
   return {
     joinedAt: parseMonthYear(after('Joined LinkedIn')),
     contactInfoUpdated: after('Contact info'),
@@ -361,28 +428,39 @@ export function commentIds(html: string): string[] {
 export function parseAboutLines(rsc: string): string[] | null {
   const from = rsc.indexOf('"children":["About"]');
   if (from < 0) return null;
+  // Long About sections send the first line inline and the rest as references
+  // ("$L16") to rows sent later in the stream ("16:[…]"); put those rows in place.
+  const rows = new Map([...rsc.matchAll(/^([0-9a-f]+):(\[.*)$/gm)].map((m) => [m[1]!, m[2]!]));
+  const text = rsc.slice(from).replace(/"\$L([0-9a-f]+)"/g, (ref, id: string) => rows.get(id) ?? ref);
   const re = /\["\$","\$\w+","\d+",\{"children":\[(null|\["\$","br",null,\{\}\]),"((?:[^"\\]|\\.)*)"\]\}\]/g;
-  re.lastIndex = from;
   const lines: string[] = [];
   let end = -1;
-  for (let m = re.exec(rsc); m; m = re.exec(rsc)) {
+  for (let m = re.exec(text); m; m = re.exec(text)) {
     if (end >= 0 && m.index - end > 2) break; // a gap: the run of lines is over
-    let text: string;
+    let line: string;
     try {
-      text = JSON.parse(`"${m[2]}"`) as string;
+      line = JSON.parse(`"${m[2]}"`) as string;
     } catch {
       break;
     }
-    if (m[1] === 'null' && lines.length) lines[lines.length - 1] += text;
-    else lines.push(text);
+    if (m[1] === 'null' && lines.length) lines[lines.length - 1] += line;
+    else lines.push(line);
     end = m.index + m[0].length;
   }
   return lines.length ? lines : null;
 }
 
-/** "6 endorsements", "1 endorsement" lines in the skills details list, summed. */
-export function parseEndorsements(rsc: string): number {
-  return rscTexts(rsc).reduce((n, t) => n + Number(/^(\d[\d,]*) endorsements?$/.exec(t)?.[1]?.replace(/,/g, '') ?? 0), 0);
+/** Whether the card's lines hold all of the About text, not just its first lines. */
+function coversSummary(lines: string[], summary: string): boolean {
+  const chars = (s: string) => s.replace(/\s/g, '').length;
+  return chars(lines.join('')) >= 0.9 * chars(summary);
+}
+
+/** The "6 endorsements", "1 endorsement" lines in the skills details list: one per endorsed skill. */
+export function parseEndorsements(rsc: string): number[] {
+  return rscTexts(rsc)
+    .map((t) => Number(/^(\d[\d,]*) endorsements?$/.exec(t)?.[1]?.replace(/,/g, '') ?? 0))
+    .filter((n) => n > 0);
 }
 
 /** "Avery and Quinn are mutual connections" → 2; "A, B, and 12 other mutual connections" → 14. */
@@ -414,17 +492,18 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
   // Later payloads complete what the full profile cuts short.
   const groupPages = snap.payloads.positionGroups;
   const allPositions = groupPages?.length ? parsePositions(groupPages.flatMap(includedOf), full?.profileId ?? wantId) : null;
+  const positionsComplete = !!full && !!groupPages?.length && positionPagesComplete(groupPages);
   const skillNames = snap.payloads.skills != null ? parseSkillNames(snap.payloads.skills) : null;
   const summary = full?.summary ?? null;
   // The profile API sometimes drops About's line breaks; the card keeps them.
-  const summaryLines = summary?.includes('\n')
-    ? summary.split('\n')
-    : snap.payloads.aboveActivityCard != null
-      ? parseAboutLines(snap.payloads.aboveActivityCard)
-      : null;
+  const cardLines = snap.payloads.aboveActivityCard != null ? parseAboutLines(snap.payloads.aboveActivityCard) : null;
+  // When the card's lines fall short of the text, the About rules guess the breaks instead.
+  const summaryLines = summary?.includes('\n') ? summary.split('\n') : cardLines && summary && coversSummary(cardLines, summary) ? cardLines : null;
 
   const profileId = full?.profileId ?? snap.profileId ?? profileIdFromUrn(resolved?.entityUrn);
   const memberId = full?.memberId ?? memberIdFromProfileId(profileId);
+
+  const endorsements = snap.payloads.skillsDetails != null ? parseEndorsements(snap.payloads.skillsDetails) : null;
 
   const pageCounts = snap.payloads.profilePageCounts ?? [];
   const connections = pageCounts.map((s) => parseCountText(s, 'connections')).find(Boolean) ?? null;
@@ -459,10 +538,14 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
     memorialized: full?.memorialized ?? null,
     photo: full?.photo ?? null,
     background: full?.background ?? null,
-    positions: allPositions && full ? allPositions : (full?.positions ?? []),
+    // Partial pages and the full profile's 10 companies each hold roles the other may lack;
+    // the pages' copy of a role carries its media, so it wins.
+    positions: full && allPositions ? (positionsComplete ? allPositions : mergeRoles(allPositions, full.positions)) : (full?.positions ?? []),
+    positionsComplete,
     educations: full?.educations ?? [],
     skills: skillNames?.length ? skillNames : (full?.skills ?? []),
     skillCount: Math.max(full?.skillCount ?? 0, skillNames?.length ?? 0),
+    certificationNames: full?.certificationNames ?? [],
     sections: full?.sections ?? NO_SECTIONS,
     followers: typeof followerState === 'number' ? followerState : (activity?.followers ?? pageFollowers),
     connections,
@@ -483,6 +566,7 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
     customButton: snap.payloads.profilePageTopCard?.customButton ?? null,
     openToWork: snap.payloads.profilePageTopCard?.openToWork ?? null,
     recommendationsReceived: snap.payloads.recommendations != null ? parseRecommendationsReceived(snap.payloads.recommendations) : null,
-    endorsements: snap.payloads.skillsDetails != null ? parseEndorsements(snap.payloads.skillsDetails) : null,
+    endorsements: endorsements && endorsements.reduce((a, b) => a + b, 0),
+    endorsedSkills: endorsements && endorsements.length,
   };
 }

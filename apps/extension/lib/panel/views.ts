@@ -23,11 +23,13 @@ function identity(r: AuditResult) {
   </div></section>`;
 }
 
-function assessment({ score, level }: AuditReport, improve: Finding[], bonusLeft: Finding[], notChecked: Finding[]) {
+function assessment({ score, level, capped }: AuditReport, improve: Finding[], bonusLeft: Finding[], notChecked: Finding[]) {
   const lead = !level
     ? "None of the rules could be checked, because the profile didn't load."
-    : improve.length
-      ? `${plural(improve.length, 'suggestion')}, most important first.`
+    : capped.length
+      ? `Start with the ${capped.map((f) => f.title.toLowerCase()).join(' and the ')}: until then, the profile can't rate above good, whatever its score. ${plural(improve.length, 'suggestion')} in all.`
+      : improve.length
+        ? `${plural(improve.length, 'suggestion')}, most important first.`
       : bonusLeft.length
         ? 'Every core rule passes. The bonus items below would make it stand out.'
         : 'Every rule that could be checked passes, bonus items included.';
@@ -40,14 +42,19 @@ function assessment({ score, level }: AuditReport, improve: Finding[], bonusLeft
   </section>`;
 }
 
-/** Two dot gauges: the score, and the rules passed of those checked. */
-function balance({ score, level }: AuditReport, passed: number, checked: number) {
+/**
+ * Two dot gauges: the score, and the rules passed of those checked. A rule
+ * judged on every role can pass in part; the gauge fills by that share too.
+ */
+function balance({ score, level }: AuditReport, passed: number, partial: Finding[], checked: number) {
   if (score == null || !level) return '';
   const row = (label: string, value: string, frac: number) => `<div class="gauge">
       <div class="spread" aria-hidden="true"><span class="mono dim">${label}</span><b class="mono">${value}</b></div>
       ${dotGauge(frac, `${label}: ${value}`)}
     </div>`;
-  return `<section class="card">${row('Score', `${score}/100`, score / 100)}${row('Rules passed', `${passed} of ${checked}`, passed / checked)}</section>`;
+  const earned = passed + partial.reduce((n, f) => n + f.credit, 0);
+  const value = `${passed} of ${checked}${partial.length ? ` · ${partial.length} in part` : ''}`;
+  return `<section class="card">${row('Score', `${score}/100`, score / 100)}${row('Rules passed', value, earned / checked)}</section>`;
 }
 
 /** A card title: the label, a hatch rule, a count. */
@@ -61,7 +68,7 @@ function profileDetails(d: AuditResult['details']) {
   const featured = d.featured == null ? '—' : d.featured.items ? plural(d.featured.items, 'item') : 'None';
   return `<section class="card">${heading('On the profile')}<dl class="facts">
     ${fact('Experience', plural(d.roles, 'role'), d.roleMedia ? plural(d.roleMedia, 'media item') : '')}
-    ${fact('Skills', String(d.skills), d.endorsements != null ? plural(d.endorsements, 'endorsement') : '')}
+    ${fact('Skills', String(d.skills), d.endorsements != null ? `${plural(d.endorsements, 'endorsement')}${d.endorsedSkills ? ` on ${plural(d.endorsedSkills, 'skill')}` : ''}` : '')}
     ${fact('Recommendations', d.recommendations == null ? '—' : String(d.recommendations), 'received')}
     ${fact('Featured', featured, d.featured ? Object.entries(d.featured.types).map(([t, n]) => plural(n, t.toLowerCase())).join(', ') : '')}
     ${fact('Contact info', d.contactFields == null ? '—' : d.contactFields.length ? d.contactFields.join(', ') : 'None')}
@@ -97,7 +104,8 @@ function readNotes(errors: Record<string, string>) {
 export function renderAudit(r: AuditResult): string {
   const { findings } = r.report;
   const core = findings.filter((f) => !f.bonus);
-  const improve = core.filter((f) => f.status === 'improve').sort((a, b) => b.weight - a.weight);
+  // Essential rules first: they cap the level.
+  const improve = core.filter((f) => f.status === 'improve').sort((a, b) => Number(b.essential) - Number(a.essential) || b.weight - a.weight);
   const passed = core.filter((f) => f.status === 'pass');
   const bonus = findings.filter((f) => f.bonus && f.status !== 'not_checked').sort((a, b) => (a.status === 'pass' ? 1 : 0) - (b.status === 'pass' ? 1 : 0));
   const bonusLeft = bonus.filter((f) => f.status === 'improve');
@@ -105,7 +113,7 @@ export function renderAudit(r: AuditResult): string {
   const first = improve[0] ?? null;
   return `${identity(r)}
   ${assessment(r.report, improve, bonusLeft, notChecked)}
-  ${balance(r.report, passed.length, passed.length + improve.length)}
+  ${balance(r.report, passed.length, improve.filter((f) => f.credit > 0), passed.length + improve.length)}
   ${list('Suggestions', improve, 'Nothing to improve on the rules that could be checked', first)}
   ${bonus.length ? list('Bonus', bonus, '', null, `${bonus.length - bonusLeft.length} of ${bonus.length}`) : ''}
   ${list('Looks good', passed, 'No rule passes yet', null)}

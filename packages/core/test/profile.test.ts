@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { captureProfile, commentIds, contactLabels, estimateJoinedAt, parseFeatured, parseTopCard, extractProfileFacts, memberIdFromProfileId, parseAbout, parseCountText, parseMutual, postTimestampMs, rscTexts } from '../src/linkedin';
+import { captureProfile, commentIds, contactLabels, estimateJoinedAt, parseFeatured, parseTopCard, extractProfileFacts, memberIdFromProfileId, parseAbout, positionPagesComplete, profileIdInFullProfile, parseCountText, parseMutual, postTimestampMs, rscTexts } from '../src/linkedin';
 import { fakeSnapshot, postIdAt, profileIdFor } from './fixtures';
 
 const NOW = Date.UTC(2026, 10, 17);
@@ -44,10 +44,26 @@ describe('rsc', () => {
 
   test('parseAbout reads join date and verifications', () => {
     const s = fakeSnapshot({ joinedAt: Date.UTC(2013, 4, 15), verifications: [['Identity', 'Verified by LinkedIn in April 2026']] });
-    const a = parseAbout(s.payloads.about!);
+    const a = parseAbout(s.payloads.about!)!;
     expect(new Date(a.joinedAt!).toISOString().slice(0, 7)).toBe('2013-05');
     expect(a.verifications).toEqual(['Identity: Verified by LinkedIn in April 2026']);
-    expect(parseAbout(fakeSnapshot().payloads.about!).verifications).toEqual([]);
+    expect(parseAbout(fakeSnapshot().payloads.about!)!.verifications).toEqual([]);
+    // A verification can be a label alone; an empty list is a layout we don't know.
+    const v = (items: string[]) => parseAbout(`0:${JSON.stringify(['$', 'p', null, { children: ['x'] }])}\n` + ['Joined LinkedIn', 'May 2015', 'Verifications', ...items, 'Learn more about verifications'].map((t, i) => `${i + 1}:${JSON.stringify(['$', 'p', null, { children: [t] }])}`).join('\n'));
+    expect(v(['Identity'])!.verifications).toEqual(['Identity']);
+    expect(v(['Workplace', 'Verified using work email in May 2026', 'Identity'])!.verifications).toEqual(['Workplace: Verified using work email in May 2026', 'Identity']);
+    expect(v([])).toBeNull();
+    // Text that isn't a verification doesn't count; a list of only that is unknown.
+    expect(v(['Verify now'])).toBeNull();
+    expect(v(['Verified by LinkedIn in April 2026'])).toBeNull();
+    expect(v(['Verified by LinkedIn in April 2026', 'Verified using work email in May 2026'])).toBeNull();
+    // A row and the "no verifications" line together contradict each other.
+    expect(v(['Identity', 'Jordan doesn’t have any verifications yet.'])).toBeNull();
+    expect(v(['Get verified to build trust.', 'Jordan doesn’t have any verifications yet.'])!.verifications).toEqual([]);
+    // Without "Learn more" the list's end is unknown.
+    expect(parseAbout(['Joined LinkedIn', 'May 2015', 'Verifications', 'Identity', 'Close'].map((t, i) => `${i}:${JSON.stringify(['$', 'p', null, { children: [t] }])}`).join('\n'))).toBeNull();
+    // Without its English headings the dialog is unknown, not empty.
+    expect(parseAbout('0:["$","p",null,{"children":["Historique du compte"]}]')).toBeNull();
   });
 
   test('mutual connections text', () => {
@@ -91,9 +107,9 @@ describe('extractProfileFacts', () => {
 
   test('reads Featured, received recommendations and endorsements from the profile cards', () => {
     const f = extractProfileFacts(fakeSnapshot({ featured: true, recommendations: 2, endorsements: [6, 2, 1] }), NOW);
-    expect(f).toMatchObject({ featured: { items: 1, types: { Article: 1 } }, recommendationsReceived: 2, endorsements: 9 });
+    expect(f).toMatchObject({ featured: { items: 1, types: { Article: 1 } }, recommendationsReceived: 2, endorsements: 9, endorsedSkills: 3 });
     const none = extractProfileFacts(fakeSnapshot({ featured: null, recommendations: null, endorsements: null }), NOW);
-    expect(none).toMatchObject({ featured: null, recommendationsReceived: null, endorsements: null });
+    expect(none).toMatchObject({ featured: null, recommendationsReceived: null, endorsements: null, endorsedSkills: null });
   });
 
   test('takes every role from the paged Experience list, past the first 10 companies', () => {
@@ -104,6 +120,12 @@ describe('extractProfileFacts', () => {
   test('reads About lines from the card, keeping blank lines between paragraphs', () => {
     const f = extractProfileFacts(fakeSnapshot({ summary: 'One.Two.', aboutCardLines: ['One.', '', 'Two.'] }), NOW);
     expect(f.summaryLines).toEqual(['One.', '', 'Two.']);
+    // Long sections send lines after the first as later rows.
+    const lines = ['First line.', 'Second line, 40% faster.', '', 'Third line.'];
+    const deferred = extractProfileFacts(fakeSnapshot({ summary: lines.join(''), aboutCardLines: lines, aboutCardDeferred: true }), NOW);
+    expect(deferred.summaryLines).toEqual(lines);
+    // Lines that hold only part of the text aren't used, so the rules guess the breaks instead.
+    expect(extractProfileFacts(fakeSnapshot({ summary: lines.join(''), aboutCardLines: lines.slice(0, 1) }), NOW).summaryLines).toBeNull();
     // When the API text keeps its breaks, it's used as is.
     expect(extractProfileFacts(fakeSnapshot({ summary: 'One.\nTwo.' }), NOW).summaryLines).toEqual(['One.', 'Two.']);
   });
@@ -213,4 +235,82 @@ test('captureProfile makes the expected requests and assembles a snapshot', asyn
   const f = extractProfileFacts(snap, NOW);
   expect(f.memberId).toBe(700_000_001);
   expect(f.activity?.newestCommentAt).toBeGreaterThan(Date.now() - 2 * 86_400_000);
+});
+
+test('captureProfile finds the profile ID without resolve, and pages Experience by what each page returned', async () => {
+  const fixture = fakeSnapshot();
+  const group = (g: number) => `urn:li:fsd_profilePositionGroup:(x,${g})`;
+  const starts: number[] = [];
+  const fakeFetch = (async (url: string) => {
+    const json = (b: unknown) => new Response(JSON.stringify(b));
+    if (url.includes('dash/profiles')) return json(fixture.payloads.fullProfile);
+    if (url.includes('profilePositionGroups')) {
+      // LinkedIn returns 20 of the 50 asked for, of 45 in all.
+      const start = Number(/start=(\d+)/.exec(url)![1]);
+      starts.push(start);
+      const n = Math.min(20, 45 - start);
+      return json({ data: { paging: { start, count: 50, total: 45 }, '*elements': Array.from({ length: n }, (_, i) => group(start + i)) }, included: [] });
+    }
+    return new Response('nope', { status: 404 });
+  }) as typeof fetch;
+  const snap = await captureProfile('jordan-sample-0a1b2c', { fetch: fakeFetch, csrf: 'ajax:test', pauseMs: 0, includeActivity: false });
+  expect(snap.errors.resolve).toBeTruthy();
+  expect(snap.profileId).toBe(fixture.profileId);
+  expect(starts).toEqual([0, 20, 40]);
+});
+
+describe('Experience completeness', () => {
+  const pages = (s: ReturnType<typeof fakeSnapshot>) => s.payloads.positionGroups as { data: { paging: { total: number } }; included: Record<string, unknown>[] }[];
+
+  test('a bare reference ahead of the full role keeps the role', () => {
+    const s = fakeSnapshot();
+    const role = pages(s)[0]!.included.find((e) => String(e.$type).endsWith('.Position'))!;
+    pages(s).unshift({ data: { paging: { total: 1 } }, included: [{ $type: role.$type, entityUrn: role.entityUrn }] });
+    const f = extractProfileFacts(s, NOW);
+    expect(f.positions).toHaveLength(1);
+    expect(f.positionsComplete).toBe(true);
+  });
+
+  test('a listed role that came through only as a bare reference leaves the list incomplete', () => {
+    const s = fakeSnapshot();
+    const page = pages(s)[0]!;
+    page.included = page.included.map((e) => (String(e.$type).endsWith('.Position') ? { $type: e.$type, entityUrn: e.entityUrn } : e));
+    expect(positionPagesComplete(pages(s))).toBe(false);
+  });
+
+  test('a role listed twice counts once', () => {
+    const s = fakeSnapshot();
+    const roles = pages(s)[0]!.included.find((e) => String(e.entityUrn).includes('roles0')) as { '*elements': string[]; paging: { total: number } };
+    roles['*elements'] = [roles['*elements'][0]!, roles['*elements'][0]!];
+    roles.paging.total = 2;
+    expect(positionPagesComplete(pages(s))).toBe(false);
+  });
+
+  test('a partial role list keeps the full profile roles too, so the current role stays', () => {
+    const s = fakeSnapshot({
+      positions: [{ title: 'Lead', company: 'Now Co', startYear: 2024 }],
+      olderPositions: ['A', 'B', 'C'].map((t, i) => ({ title: t, company: `Old ${t}`, startYear: 2010 + i, endYear: 2011 + i })),
+      groupsTotal: 9,
+    });
+    // The pages hold only the older companies; the full profile holds the current one.
+    const page = pages(s)[0]!;
+    page.included = page.included.filter((e) => !JSON.stringify(e).includes('Now Co') && !String(e.entityUrn).endsWith(',0)'));
+    const f = extractProfileFacts(s, NOW);
+    expect(f.positionsComplete).toBe(false);
+    expect(f.positions.map((p) => p.title).sort()).toEqual(['A', 'B', 'C', 'Lead']);
+  });
+
+  test('a total that grows on a later page counts', () => {
+    const s = fakeSnapshot();
+    expect(positionPagesComplete([...pages(s), { data: { paging: { total: 2 } }, included: [] }])).toBe(false);
+  });
+});
+
+test('profileIdInFullProfile matches the slug in any case, or takes the only profile', () => {
+  const s = fakeSnapshot({ slug: 'jordan-sample' });
+  expect(profileIdInFullProfile(s.payloads.fullProfile, 'Jordan-Sample')).toBe(s.profileId);
+  expect(profileIdInFullProfile(s.payloads.fullProfile, 'old-slug')).toBe(s.profileId);
+  expect(profileIdInFullProfile(fakeSnapshot({ strangers: 2 }).payloads.fullProfile, 'old-slug')).toBeNull();
+  // A stray "%" doesn't throw.
+  expect(profileIdInFullProfile(s.payloads.fullProfile, 'jordan-%')).toBe(s.profileId);
 });

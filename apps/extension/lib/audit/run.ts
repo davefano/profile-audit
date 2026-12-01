@@ -26,6 +26,7 @@ export interface ProfileDetails {
   roleMedia: number;
   skills: number;
   endorsements: number | null;
+  endorsedSkills: number | null;
   recommendations: number | null;
   featured: ProfileFacts['featured'];
   contactFields: string[] | null;
@@ -39,6 +40,7 @@ function details(f: ProfileFacts): ProfileDetails {
     roleMedia: f.positions.reduce((n, p) => n + p.media, 0),
     skills: f.skillCount,
     endorsements: f.endorsements,
+    endorsedSkills: f.endorsedSkills,
     recommendations: f.recommendationsReceived,
     featured: f.featured,
     contactFields: f.contactFields,

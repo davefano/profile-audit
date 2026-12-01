@@ -31,7 +31,7 @@ Copied from Fake Profile Reporter's `packages/core/src/linkedin` (commit
 | `session.ts` | `createSession({ fetch, base, csrf })`: `voyager()`, `rsc()`, `html()`, signed in. |
 | `endpoints.ts` | Every URL and query ID, in one place, because LinkedIn changes them. |
 | `target.ts` | `profileSlugFromUrl(url)`. |
-| `profile/` | `captureProfile()` → raw snapshot (6 requests); `extractProfileFacts()` → `ProfileFacts`. |
+| `profile/` | `captureProfile()` → raw snapshot (12 requests); `extractProfileFacts()` → `ProfileFacts`. |
 | `ids.ts`, `join-estimate.ts` | Member IDs from profile IDs; account age; post times from post IDs. |
 
 Added here: `ProfileFacts` carries each role's description, location and
@@ -50,17 +50,26 @@ const { facts } = await linkedin.profile(tab.profileSlug, { tab });
 
 `auditProfile(facts, now)` runs every rule in `RULES` (`rules.ts`) and returns
 an `AuditReport`: findings with a status (`pass`, `improve`, `not_checked`),
-a 0–100 score (passed weight over checked weight, core rules only) and a
+a 0–100 score (earned weight over checked weight, core rules only) and a
 level. What the rules check, and why, is in [rubric.md](rubric.md).
 
 A rule is `{ id, section, weight, bonus?, title, needs, check }`:
 
 - `needs` names the parts of the capture it reads (`profile`, `about`,
-  `connections`, `activity`). If one failed to load, the rule is reported as
+  `connections`, `activity`, `featured`, `recommendations`, `skills` for the
+  full skills list, `contact` for contact info and the top card). If one failed to load, the rule is reported as
   not checked and kept out of the score.
-- `check(facts, now)` returns `{ pass, detail, tip }`, or `null` when the rule
-  doesn't apply (no headline means no headline-length rule).
+- `check(facts, now)` returns `{ pass, detail, tip, share? }`, or `null` when
+  the rule doesn't apply (no headline means no headline-length rule). `share`
+  (0–1) is partial credit for a rule judged on many items: a failing check
+  earns `weight × share`. Each finding carries the `credit` it earned (1 for a
+  pass). The every-role rules use `everyRole()` in `rules.ts`.
 - `weight` is 1 (nice to have), 2 (matters) or 3 (fundamental).
+- `needsToFail` names parts needed only to fail: a pass stands without them,
+  and a fail without them is not checked. A visible photo passes even when the
+  About dialog didn't load; only that dialog can confirm there is none.
+- `essential: true` marks a core rule every profile should pass: failing it
+  caps the level at `good` and lists it in the report's `capped`.
 - `bonus: true` keeps a rule out of the score. The level is `standout` when the
   score is 90 or more and every bonus rule passes (one that wasn't checked
   counts as not passed).
@@ -79,7 +88,7 @@ pause between them (12 requests, about 10 seconds):
 | full profile (voyager) | identity, photo, banner, headline, About, education, section totals |
 | position groups (voyager, paged) | every role and its media count; the full profile stops at 10 companies |
 | skills (voyager) | every skill's name; the full profile stops at 20 |
-| skills details (RSC pager) | each skill's endorsement count |
+| skills details (RSC pager) | each skill's endorsement count (summed, and how many skills have one) |
 | recommendations received (voyager) | how many recommendations others wrote |
 | cards above Activity (RSC) | About with its real line breaks, and Featured (items, types) |
 | Contact info overlay (RSC) | which contact details are shared; only the labels are kept |
@@ -87,6 +96,24 @@ pause between them (12 requests, about 10 seconds):
 | profile page HTML | connection and follower counts, custom button, Open to Work |
 | About-this-member dialog (RSC) | join date, verifications |
 | following state, resolve (voyager) | exact followers, profile ID |
+
+Experience is paged by company group, by however many groups each page
+returned. Each group lists up to 20 roles and says how many it has, so the
+facts know whether `positions` is every role (`positionsComplete`). When it
+isn't (a page failed, a group or the list holds fewer than it says), the
+every-role rules are not checked; the others use the roles that loaded (the
+full profile's and the pages', each once), and
+`experience.results` needs every role only to fail. Each role a group lists
+must come through as a role, not a bare reference. When
+the slug doesn't resolve, the profile ID comes from the full profile.
+
+The About dialog counts as loaded only when its English headings ("Joined
+LinkedIn", "Verifications") are there, so another language reads as unknown
+rather than as "no verifications" or "no photo". A verification is a label
+with a "Verified using…" line, or one of LinkedIn's kinds on its own
+("Identity", "Workplace", "Education"). A list with neither those nor the "no
+verifications" line, with both, or without its closing "Learn more" reads as
+unknown too.
 
 The Activity card shows posts only. When none is from the last 30 days, the
 capture also reads the member's Comments tab (comment IDs encode when they
@@ -101,9 +128,9 @@ from the top card's status line ("Open to work · …", what the member sees on
 their own profile) or the #OPENTOWORK photo frame. Not read yet: Services
 (no example profile with it yet).
 
-The panel shows what was read in an "On the profile" grid. Open to Work,
-contact info, the custom button and role media aren't scored: the rubric
-doesn't judge them yet.
+The panel shows what was read in an "On the profile" grid. Open to Work isn't
+scored; contact info and the custom button count toward `extras.website`, and
+role media toward `extras.featured`.
 
 The profile API sometimes drops About's line breaks; `summaryLines` takes the
 card's lines then, and the About rules fall back to reading "sentence.Capital"

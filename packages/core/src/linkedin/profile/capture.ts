@@ -8,7 +8,7 @@ import { errorText } from '../errors';
 import { postTimestampMs, profileIdFromUrn } from '../ids';
 import { sessionFrom, type ReaderOptions } from '../session';
 import { postIds } from '../rsc';
-import { commentIds, contactLabels, parseActivity, parseMutual, parseTopCard, resolvedProfile } from './facts';
+import { commentIds, contactLabels, parseActivity, parseMutual, parseTopCard, profileIdInFullProfile, resolvedProfile } from './facts';
 import { SNAPSHOT_SCHEMA, type RawSnapshot } from './snapshot';
 
 export interface CaptureOptions extends ReaderOptions {
@@ -40,6 +40,8 @@ export async function captureProfile(slug: string, opts: CaptureOptions = {}): P
   snap.profileId = profileIdFromUrn(resolvedProfile(snap.payloads.resolve)?.entityUrn);
 
   await attempt('fullProfile', () => s.voyager(endpoints.fullProfile(slug)));
+  // The full profile names the profile ID too, so a failed resolve doesn't skip the requests that need it.
+  snap.profileId ??= profileIdInFullProfile(snap.payloads.fullProfile, slug);
   await attempt('profilePageCounts', async () => {
     const html = await s.html(endpoints.profilePage(slug));
     // The number and the word can sit in separate elements:
@@ -59,13 +61,19 @@ export async function captureProfile(slug: string, opts: CaptureOptions = {}): P
     await attempt('followingState', () => s.voyager(endpoints.followingState(profileId)));
     await attempt('about', () => s.rsc(aboutRequest(profileId, slug)));
     await attempt('positionGroups', async () => {
+      // Page by the groups each page returned, in case LinkedIn sends fewer than asked.
+      // The facts check the pages hold every group and role before the rules trust them.
       const pages: unknown[] = [];
-      for (let start = 0; ; start += 50) {
+      for (let start = 0; pages.length < 4; ) {
+        if (pages.length && pause) await new Promise((r) => setTimeout(r, pause));
         const page = await s.voyager(endpoints.positionGroups(profileId, start, 50));
         pages.push(page);
-        const total = (page as { data?: { paging?: { total?: number } } })?.data?.paging?.total ?? 0;
-        if (start + 50 >= total || pages.length >= 4) return pages;
+        const data = (page as { data?: { paging?: { total?: unknown }; '*elements'?: unknown } } | null)?.data;
+        const n = Array.isArray(data?.['*elements']) ? data['*elements'].length : 0;
+        start += n;
+        if (!n || typeof data?.paging?.total !== 'number' || start >= data.paging.total) break;
       }
+      return pages;
     });
     await attempt('skills', () => s.voyager(endpoints.skills(profileId)));
     await attempt('skillsDetails', () => s.rsc(skillsDetailsRequest(slug, profileId)));

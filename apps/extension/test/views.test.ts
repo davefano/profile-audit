@@ -28,7 +28,7 @@ describe('renderAudit', () => {
     capturedAt: NOW,
     report: auditProfile(facts, NOW),
     errors: {},
-    details: { roles: 1, roleMedia: 0, skills: 3, endorsements: null, recommendations: null, featured: null, contactFields: null, customButton: null, openToWork: null },
+    details: { roles: 1, roleMedia: 0, skills: 3, endorsements: null, endorsedSkills: null, recommendations: null, featured: null, contactFields: null, customButton: null, openToWork: null },
     career: null,
     ...over,
   });
@@ -43,6 +43,15 @@ describe('renderAudit', () => {
     expect(renderAudit(result({ photoUrl: 'https://media.example/p.jpg' }))).toContain('<img src="https://media.example/p.jpg"');
     expect(renderAudit(result({ photoUrl: 'javascript:alert(1)' }))).not.toContain('<img');
   });
+});
+
+test('renderAudit leads with a missing photo, which caps the level', () => {
+  const facts = extractProfileFacts(fakeSnapshot({ capturedAt: NOW, photoUploadedAt: null }), NOW);
+  const html = renderAudit({
+    slug: 'x', name: 'Jordan', headline: null, photoUrl: null, capturedAt: NOW, report: auditProfile(facts, NOW), errors: {}, career: null,
+    details: { roles: 1, roleMedia: 0, skills: 3, endorsements: null, endorsedSkills: null, recommendations: null, featured: null, contactFields: null, customButton: null, openToWork: null },
+  });
+  expect(html).toContain('Start with the profile photo: until then, the profile can');
 });
 
 describe('renderCareer', () => {

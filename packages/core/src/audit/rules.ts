@@ -5,7 +5,7 @@
 // Thresholds are rules of thumb, not LinkedIn requirements. LinkedIn's own
 // limits are noted where a rule uses one.
 
-import type { ProfileFacts } from '../linkedin/profile/facts';
+import type { Position, ProfileFacts } from '../linkedin/profile/facts';
 import type { Check, Rule } from './types';
 
 const DAY = 86_400_000;
@@ -20,6 +20,12 @@ export const HEADLINE_FULL = 160;
 export const SKILLS_MIN = 30;
 export const CONNECTIONS_MIN = 500;
 export const ACTIVITY_DAYS = 30;
+/** A role description this long says what you did, not just where. */
+export const ROLE_DESCRIPTION_MIN = 100;
+export const RECOMMENDATIONS_MIN = 2;
+export const ENDORSED_SKILLS_MIN = 5;
+/** Role media counts toward Featured on this many of the latest roles. */
+export const RECENT_ROLES = 3;
 /** Roughly what the About section shows before "see more". */
 export const ABOUT_OPENING = 300;
 
@@ -49,6 +55,136 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 
 const current = (f: ProfileFacts) => f.positions.filter((p) => p.start && !p.end);
+
+/** The latest roles by start date, newest first. */
+const recentRoles = (f: ProfileFacts) =>
+  f.positions
+    .filter((p) => p.start)
+    .sort((a, b) => b.start!.year * 12 + (b.start!.month ?? 0) - (a.start!.year * 12 + (a.start!.month ?? 0)))
+    .slice(0, RECENT_ROLES);
+
+/** What a role is missing to count as filled out, as short phrases. */
+export function roleGaps(p: Position): string[] {
+  const n = p.description?.trim().length ?? 0;
+  return [
+    n < ROLE_DESCRIPTION_MIN && (n ? 'a short description' : 'no description'),
+    !p.location?.trim() && 'no location',
+    !p.employmentType?.trim() && 'no employment type',
+    !p.start && 'no start date',
+  ].filter((x): x is string => !!x);
+}
+
+/**
+ * A rule judged on every role: it passes when all of them do, and otherwise
+ * earns the share that do, so one thin role from years ago costs a part of it.
+ */
+function everyRole(
+  roles: Position[],
+  fails: (p: Position) => string | null,
+  text: { all: string; some: string; tip: string },
+): Check | null {
+  if (!roles.length) return null;
+  const failing = roles.map(fails).filter((x): x is string => x != null);
+  if (!failing.length) return pass(text.all);
+  const ok = roles.length - failing.length;
+  return {
+    ...improve(`${ok} of ${plural(roles.length, 'role')} ${text.some}. To do: ${failing.join(', ')}.`, text.tip),
+    share: ok / roles.length,
+  };
+}
+
+/** Words a headline uses that aren't topics: function words, filler, seniority. */
+const HEADLINE_STOP = new Set(
+  (
+    'a an the and or of for to in on at with by from as into onto via about over under across through ' +
+    'who what which that this these those i me my we our you your he she they them their it its ' +
+    'is are am be been being was were do does did have has had will would can could should may might must ' +
+    'not no so but if then than also just more most very really all any each every some such own same other ' +
+    'help helping helps build building builds work working works make making passionate driven dedicated ' +
+    'experienced experience year years professional expert specialist enthusiast lover ex former currently now based ' +
+    'senior junior staff principal lead head chief associate'
+  ).split(' '),
+);
+
+/** A headline word that names a topic: not a stop word, not a number, three letters or an acronym. */
+function topicWord(token: string): string | null {
+  const w = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+#]+$/gu, '');
+  if (!w || /^\d/.test(w) || HEADLINE_STOP.has(w.toLowerCase())) return null;
+  return w.length >= 3 || /^\p{Lu}{2,}$/u.test(w) ? w.toLowerCase() : null;
+}
+
+/** Where a headline breaks into parts: bars, dots, dashes, and "at" / "@" before a company. */
+const HEADLINE_PART = /\s*(?:[|·•▪●;:–—]|\s-\s|@|\sat\s)\s*/iu;
+/** Where a part that lists things breaks into items: commas, slashes, "&", "+". */
+const HEADLINE_ITEM = /\s*(?:[,/]|\s[&+]\s)\s*/u;
+/** Words that make a part a sentence about the member ("I help teams…"), not a list of terms. */
+const HEADLINE_PROSE = new Set(['i', "i'm", 'im', 'me', 'my', 'we', 'our', 'you', 'your', 'who', 'help', 'helps', 'helping']);
+const URL_LIKE = /^(?:https?:\/\/|www\.)|\.(?:com|org|net|io|co|dev|app|me)(?:\/|$)/i;
+
+/**
+ * The terms a headline names, as written. The headline splits into parts at
+ * separators; a part written as a sentence ("I help…") is skipped, and the
+ * rest split into items at commas and "&". An item is a term when it has one
+ * to three topic words, no number (that reads as a result) and no web address.
+ */
+export function headlineTerms(headline: string): string[] {
+  const terms: string[] = [];
+  for (const part of headline.split(HEADLINE_PART)) {
+    const words = part.toLowerCase().replace(/’/g, "'").split(/\s+/).map((t) => t.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, ''));
+    if (words.some((w) => HEADLINE_PROSE.has(w))) continue;
+    for (const item of part.split(HEADLINE_ITEM)) {
+      const tokens = item.trim().split(/\s+/).filter(Boolean);
+      if (tokens.some((t) => /^[^\p{L}\p{N}]*\d/u.test(t) || URL_LIKE.test(t))) continue;
+      const n = tokens.filter(topicWord).length;
+      if (n < 1 || n > 3) continue;
+      const term = tokens.join(' ').replace(/[^\p{L}\p{N}+#]+$/u, '');
+      if (!terms.some((t) => t.toLowerCase() === term.toLowerCase())) terms.push(term);
+    }
+  }
+  return terms;
+}
+
+const stem = (w: string) => w.toLowerCase().replace(/(?<=\p{L}{3})s$/u, '');
+/** Two words match when one is the other, or starts it ("engineer", "engineering"; "postgres", "PostgreSQL"). */
+const sameWord = (a: string, b: string) => {
+  const [x, y] = [stem(a), stem(b)].sort((p, q) => p.length - q.length) as [string, string];
+  return x === y || (x.length >= 4 && y.startsWith(x));
+};
+const wordsOf = (s: string) => s.split(/[^\p{L}\p{N}+#]+/u).filter(Boolean);
+/** "Quality Assurance" → QA; also without stop words, "Bachelor of Science" → BS. */
+const initials = (name: string) => {
+  const words = wordsOf(name);
+  const of = (ws: string[]) => ws.map((w) => w[0]!.toUpperCase()).join('');
+  return [of(words), of(words.filter((w) => !HEADLINE_STOP.has(w.toLowerCase())))].filter((x) => x.length >= 2);
+};
+const isAcronym = (w: string) => /^\p{Lu}{2,6}$/u.test(w);
+
+/**
+ * Headline terms no skill or certification backs up, leaving out company
+ * names. A term is backed up when each of its topic words is in some name
+ * ("engineer" in "Software Engineering", "QA" as "Quality Assurance"), or
+ * when it ends in a whole name ("Illinois CPA" ends in "CPA").
+ */
+export function termsWithoutSkills(headline: string, names: string[], companies: string[] = []): string[] {
+  const nameWords = names.flatMap(wordsOf);
+  const nameInitials = new Set(names.flatMap(initials));
+  const companyWords = companies.flatMap(wordsOf).map((w) => w.toLowerCase());
+  const companyInitials = new Set(companies.flatMap(initials));
+  const known = (w: string) => nameWords.some((n) => sameWord(w, n)) || (isAcronym(w) && nameInitials.has(w));
+  return headlineTerms(headline).filter((term) => {
+    const all = wordsOf(term);
+    const words = all.filter((w) => topicWord(w));
+    const ofCompany = words.every((w) => companyWords.includes(w.toLowerCase())) || (words.length === 1 && isAcronym(words[0]!) && companyInitials.has(words[0]!));
+    if (ofCompany) return false;
+    if (words.every(known)) return false;
+    // A name qualified by words before it: "Illinois CPA", "IT Project Management".
+    const last = words.at(-1)!;
+    return !names.some((n) => {
+      const ws = wordsOf(n).filter((w) => topicWord(w));
+      return ws.some((w) => sameWord(last, w)) && ws.every((w) => all.some((t) => sameWord(t, w)));
+    });
+  });
+}
 
 /**
  * Slugs LinkedIn generates: a name followed by a hex or numeric tail
@@ -120,9 +256,19 @@ export const RULES: Rule[] = [
     section: 'photo',
     weight: 3,
     title: 'Profile photo',
+    essential: true,
+    // The photo can be hidden from viewers outside the member's network; the
+    // About-this-profile dialog still lists "Profile photo" then, and only then.
     needs: ['profile'],
-    check: (f) =>
-      f.photo?.present ? pass('You have a profile photo.') : improve('There is no profile photo.', 'Add a clear, recent photo of your face. Profiles without one get far fewer visits.'),
+    needsToFail: ['about'],
+    check: (f) => {
+      if (f.photo?.present) return pass('You have a profile photo.');
+      if (f.about?.photoUpdated) return pass('You have a profile photo, though not every viewer can see it.');
+      return improve(
+        'There is no profile photo.',
+        'Add a clear, recent photo of your face. It is the first thing people see, and profiles without one get far fewer visits. Until there is one, the profile rates no higher than "good".',
+      );
+    },
   },
   {
     id: 'photo.recent',
@@ -286,34 +432,27 @@ export const RULES: Rule[] = [
     section: 'experience',
     weight: 2,
     title: 'Every role is filled out',
-    needs: ['profile'],
-    check: (f) => {
-      if (!f.positions.length) return null;
-      const thin = f.positions.filter((p) => (p.description?.trim().length ?? 0) < 100);
-      return thin.length
-        ? improve(
-            `${plural(thin.length, 'role')} ${thin.length === 1 ? 'has' : 'have'} little or no description: ${thin.map((p) => p.title ?? 'untitled').join(', ')}.`,
-            'Describe every role: what you owned and what changed because of you.',
-          )
-        : pass(`All ${plural(f.positions.length, 'role')} have descriptions.`);
-    },
+    needs: ['profile', 'roles'],
+    check: (f) =>
+      everyRole(f.positions, (p) => (roleGaps(p).length ? `${p.title ?? 'untitled'} (${roleGaps(p).join(', ')})` : null), {
+        all: `All ${plural(f.positions.length, 'role')} are filled out: a description, location, employment type and start date.`,
+        some: f.positions.length === 1 ? 'is filled out' : 'are filled out',
+        tip: `Fill out every role: ${ROLE_DESCRIPTION_MIN}+ characters on what you owned and what changed because of you, plus its location, employment type and start date.`,
+      }),
   },
   {
     id: 'experience.bullets',
     section: 'experience',
     weight: 2,
     title: 'Roles use bullet points',
-    needs: ['profile'],
+    needs: ['profile', 'roles'],
     check: (f) => {
       const described = f.positions.filter((p) => p.description?.trim());
-      if (!described.length) return null;
-      const prose = described.filter((p) => !hasBullets(p.description));
-      return prose.length
-        ? improve(
-            `${plural(prose.length, 'role')} ${prose.length === 1 ? "isn't" : "aren't"} written as bullet points: ${prose.map((p) => p.title ?? 'untitled').join(', ')}.`,
-            'Write each role as three to five bullets, one result per line, starting with "•".',
-          )
-        : pass('Your role descriptions use bullet points.');
+      return everyRole(described, (p) => (hasBullets(p.description) ? null : (p.title ?? 'untitled')), {
+        all: 'Your role descriptions use bullet points.',
+        some: `with a description ${described.length === 1 ? 'uses' : 'use'} bullet points`,
+        tip: 'Write each role as three to five bullets, one result per line, starting with "•".',
+      });
     },
   },
   {
@@ -322,6 +461,8 @@ export const RULES: Rule[] = [
     weight: 1,
     title: 'Results are quantified',
     needs: ['profile'],
+    // A partial list could leave out the role with the numbers.
+    needsToFail: ['roles'],
     check: (f) => {
       const text = f.positions.map((p) => p.description ?? '').join('\n');
       if (!text.trim()) return null;
@@ -335,17 +476,13 @@ export const RULES: Rule[] = [
     section: 'experience',
     weight: 2,
     title: 'Roles link to company pages',
-    needs: ['profile'],
-    check: (f) => {
-      if (!f.positions.length) return null;
-      const unlinked = f.positions.filter((p) => !p.companyId);
-      return unlinked.length
-        ? improve(
-            `${plural(unlinked.length, 'role')} ${unlinked.length === 1 ? "isn't" : "aren't"} linked to a company page, so no logo shows: ${unlinked.map((p) => p.company ?? 'unnamed').join(', ')}.`,
-            'Edit the role and pick the company from the suggestions so its logo and page link appear.',
-          )
-        : pass('Every role links to its company page.');
-    },
+    needs: ['profile', 'roles'],
+    check: (f) =>
+      everyRole(f.positions, (p) => (p.companyId ? null : (p.company ?? 'unnamed')), {
+        all: 'Every role links to its company page.',
+        some: `${f.positions.length === 1 ? 'links' : 'link'} to a company page, which shows its logo`,
+        tip: 'Edit the role and pick the company from the suggestions so its logo and page link appear.',
+      }),
   },
 
   // --- education ---
@@ -376,6 +513,25 @@ export const RULES: Rule[] = [
             n ? `${plural(n, 'skill')} listed.` : 'No skills are listed.',
             `Add skills until you have at least ${SKILLS_MIN}; each one is a search term you can be found by. You can list up to 100.`,
           );
+    },
+  },
+
+  {
+    id: 'skills.headline',
+    section: 'skills',
+    weight: 1,
+    title: 'Skills back up the headline',
+    needs: ['profile', 'skills'],
+    check: (f) => {
+      const h = f.headline?.trim();
+      if (!h || !headlineTerms(h).length) return null;
+      const missing = termsWithoutSkills(h, [...f.skills, ...f.certificationNames], f.positions.map((p) => p.company ?? ''));
+      return missing.length
+        ? improve(
+            `Your headline mentions ${missing.map((t) => `"${t}"`).join(', ')}, but no skill or certification does.`,
+            'If they fit, consider adding them as skills, so your skills back up what your headline says.',
+          )
+        : pass('Each term in your headline has a matching skill or certification.');
     },
   },
 
@@ -457,13 +613,13 @@ export const RULES: Rule[] = [
     needs: ['recommendations'],
     check: (f) => {
       const recs = f.recommendationsReceived!;
-      const ends = f.endorsements!;
-      const have = [recs && plural(recs, 'recommendation'), ends && plural(ends, 'endorsement')].filter(Boolean);
-      return have.length
-        ? pass(`You have ${have.join(' and ')}.`)
+      const skills = f.endorsedSkills!;
+      const seen = `You have ${recs ? plural(recs, 'recommendation') : 'no recommendations'} and ${skills ? `endorsements on ${plural(skills, 'skill')}` : 'no endorsements'}.`;
+      return recs >= RECOMMENDATIONS_MIN || skills >= ENDORSED_SKILLS_MIN
+        ? pass(seen)
         : improve(
-            'No recommendations or endorsements show.',
-            'Ask a former manager or colleague for a short recommendation about a result you delivered together. You don\'t need one for a good profile.',
+            seen,
+            `Ask former managers or colleagues for a short recommendation about a result you delivered together. ${RECOMMENDATIONS_MIN} recommendations, or endorsements on ${ENDORSED_SKILLS_MIN} skills, show others vouch for you. You don't need them for a good profile.`,
           );
     },
   },
@@ -472,11 +628,35 @@ export const RULES: Rule[] = [
     section: 'extras',
     weight: 1,
     bonus: true,
-    title: 'Featured content',
-    needs: ['featured'],
-    check: (f) =>
-      f.featured!.items
-        ? pass(`You feature ${featuredSummary(f.featured!)}.`)
-        : improve('There is no Featured section.', 'Feature an article, a post, a talk or a project link at the top of your profile; it shows your work instead of describing it.'),
+    title: 'Featured content or role media',
+    needs: ['featured', 'profile'],
+    check: (f) => {
+      const withMedia = recentRoles(f).filter((p) => p.media > 0);
+      const media = withMedia.length ? `media on ${withMedia.map((p) => p.title ?? 'a role').join(', ')}` : '';
+      if (f.featured!.items) return pass(`You feature ${featuredSummary(f.featured!)}${media ? `, and have ${media}` : ''}.`);
+      return media
+        ? pass(`There is no Featured section, but you have ${media}.`)
+        : improve(
+            'There is no Featured section, and your recent roles have no media.',
+            'Feature an article, a post, a talk or a project link at the top of your profile, or attach media to a recent role; either shows your work instead of describing it.',
+          );
+    },
+  },
+  {
+    id: 'extras.website',
+    section: 'extras',
+    weight: 1,
+    bonus: true,
+    title: 'Website or profile button',
+    needs: ['contact'],
+    check: (f) => {
+      const seen = [f.contactFields!.includes('Website') && 'Your contact info lists a website', f.customButton && `Your profile has a "${f.customButton}" button`].filter(Boolean);
+      return seen.length
+        ? pass(`${seen.join('. ')}.`)
+        : improve(
+            'Your contact info has no website, and your profile has no custom button.',
+            'Add a website, portfolio or blog to your contact info, or a custom button to your profile, so visitors can see your work beyond LinkedIn.',
+          );
+    },
   },
 ];
