@@ -15,3 +15,6 @@ web-ext.config.ts
 
 # Compound Engineering local scratch
 .context/compound-engineering/
+
+# Design prototypes stay local: they can hold real profile data and machine details
+docs/design/prototype/
