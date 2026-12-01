@@ -2,7 +2,7 @@
 // read. Every field may be null: LinkedIn changes
 // shape, and any single request can fail.
 
-import { mediaUploadedAt } from '../html';
+import { mediaUploadedAt, safeDecode } from '../html';
 import { estimateJoinedAt } from '../join-estimate';
 import { memberIdFromProfileId, memberIdFromUrn, postTimestampMs, profileIdFromUrn } from '../ids';
 import { parseCountText, postIds, rscTexts } from '../rsc';
@@ -176,10 +176,10 @@ function imageUrl(pic: any): string | null {
   return typeof v?.rootUrl === 'string' && typeof seg === 'string' ? v.rootUrl + seg : null;
 }
 
-/** Roles in a payload, keeping only the owner's (child URNs embed the owner's profile ID). */
 /** Some Position entities are bare references (an entityUrn and nothing else); they aren't roles. */
 const isRole = (e: Entity) => !!(e.title || e.companyName || e.dateRange);
 
+/** Roles in a payload, keeping only the owner's (child URNs embed the owner's profile ID). */
 function parsePositions(included: Entity[], pid: string | null): Position[] {
   const byUrn = new Map(included.filter((e) => typeof e.entityUrn === 'string').map((e) => [e.entityUrn as string, e]));
   const own = (e: Entity) => !String(e.entityUrn ?? '').includes('(') || (!!pid && String(e.entityUrn).includes(`(${pid},`));
@@ -276,7 +276,7 @@ function parseFullProfile(json: unknown, want: { profileId: string | null; slug:
 /** The profile ID of `slug` in a full-profile payload, for when the slug didn't resolve. */
 export function profileIdInFullProfile(json: unknown, slug: string): string | null {
   const profiles = includedOf(json).filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Profile'));
-  const want = decodeURIComponent(slug).toLowerCase();
+  const want = safeDecode(slug).toLowerCase();
   const p = profiles.find((e) => typeof e.publicIdentifier === 'string' && e.publicIdentifier.toLowerCase() === want) ?? (profiles.length === 1 ? profiles[0] : undefined);
   return profileIdFromUrn(p?.entityUrn);
 }
@@ -292,17 +292,22 @@ export function positionPagesComplete(pages: unknown[]): boolean {
   const total = Math.max(...(totals as number[]));
   const included = pages.flatMap(includedOf);
   const byUrn = new Map(included.filter((e) => typeof e.entityUrn === 'string').map((e) => [e.entityUrn as string, e]));
-  const roleUrns = new Set(included.filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Position') && isRole(e)).map((e) => e.entityUrn));
+  const roleUrns = new Set(
+    included.filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Position') && typeof e.entityUrn === 'string' && isRole(e)).map((e) => e.entityUrn),
+  );
   const groups = [...new Map(included.filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.PositionGroup')).map((g) => [g.entityUrn, g])).values()];
   if (groups.length < total) return false;
   return groups.every((g) => {
     const roles = byUrn.get(g['*profilePositionInPositionGroup']);
     const listed = roles?.['*elements'];
     return (
-      typeof roles?.paging?.total === 'number' && Array.isArray(listed) && listed.length >= roles.paging.total && listed.every((u: unknown) => roleUrns.has(u))
+      typeof roles?.paging?.total === 'number' && Array.isArray(listed) && new Set(listed).size >= roles.paging.total && listed.every((u: unknown) => roleUrns.has(u))
     );
   });
 }
+
+/** Verifications LinkedIn names by kind, without a "Verified…" line. */
+const VERIFICATION_KINDS = new Set(['Identity', 'Workplace', 'Education']);
 
 /**
  * Read the About-this-member dialog's label/value text pairs. Null when its
@@ -316,19 +321,20 @@ export function parseAbout(rsc: string) {
     const i = t.indexOf(label);
     return i >= 0 ? (t[i + 1] ?? null) : null;
   };
-  // Each verification is a label ("Identity"), sometimes followed by how ("Verified using…").
-  // A list with neither rows nor the "no verifications" line is a layout we don't know.
+  // Each verification is a label, followed by how it was verified ("Verified using…"),
+  // or one of LinkedIn's own kinds on its own ("Identity"). Anything else, or a list
+  // that doesn't end in "Learn more", is a layout we don't know.
   const vStart = t.indexOf('Verifications');
   const vEnd = t.findIndex((s, i) => i > vStart && /^Learn more/i.test(s));
-  const items = t.slice(vStart + 1, vEnd > 0 ? vEnd : undefined);
-  if (!items.length) return null;
+  if (vEnd < 0) return null;
+  const items = t.slice(vStart + 1, vEnd);
+  const none = items.some((s) => /have any verifications/i.test(s));
   const verifications: string[] = [];
-  for (let i = 0; i < items.length; i++) {
-    if (/have any verifications/i.test(items[i]!)) break;
-    if (/^Verified/i.test(items[i]!)) continue;
+  for (let i = 0; !none && i < items.length; i++) {
     if (/^Verified/i.test(items[i + 1] ?? '')) verifications.push(`${items[i]}: ${items[++i]}`);
-    else verifications.push(items[i]!);
+    else if (VERIFICATION_KINDS.has(items[i]!)) verifications.push(items[i]!);
   }
+  if (!none && !verifications.length) return null;
   return {
     joinedAt: parseMonthYear(after('Joined LinkedIn')),
     contactInfoUpdated: after('Contact info'),
@@ -523,7 +529,7 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
     photo: full?.photo ?? null,
     background: full?.background ?? null,
     // Partial pages still beat the full profile's 10 companies when they hold more.
-    positions: full && allPositions && (positionsComplete || allPositions.length >= full.positions.length) ? allPositions : (full?.positions ?? []),
+    positions: full && allPositions && (positionsComplete || allPositions.length > full.positions.length) ? allPositions : (full?.positions ?? []),
     positionsComplete,
     educations: full?.educations ?? [],
     skills: skillNames?.length ? skillNames : (full?.skills ?? []),

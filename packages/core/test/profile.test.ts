@@ -53,6 +53,12 @@ describe('rsc', () => {
     expect(v(['Identity'])!.verifications).toEqual(['Identity']);
     expect(v(['Workplace', 'Verified using work email in May 2026', 'Identity'])!.verifications).toEqual(['Workplace: Verified using work email in May 2026', 'Identity']);
     expect(v([])).toBeNull();
+    // Text that isn't a verification doesn't count; a list of only that is unknown.
+    expect(v(['Verify now'])).toBeNull();
+    expect(v(['Verified by LinkedIn in April 2026'])).toBeNull();
+    expect(v(['Get verified to build trust.', 'Jordan doesn’t have any verifications yet.'])!.verifications).toEqual([]);
+    // Without "Learn more" the list's end is unknown.
+    expect(parseAbout(['Joined LinkedIn', 'May 2015', 'Verifications', 'Identity', 'Close'].map((t, i) => `${i}:${JSON.stringify(['$', 'p', null, { children: [t] }])}`).join('\n'))).toBeNull();
     // Without its English headings the dialog is unknown, not empty.
     expect(parseAbout('0:["$","p",null,{"children":["Historique du compte"]}]')).toBeNull();
   });
@@ -269,6 +275,14 @@ describe('Experience completeness', () => {
     expect(positionPagesComplete(pages(s))).toBe(false);
   });
 
+  test('a role listed twice counts once', () => {
+    const s = fakeSnapshot();
+    const roles = pages(s)[0]!.included.find((e) => String(e.entityUrn).includes('roles0')) as { '*elements': string[]; paging: { total: number } };
+    roles['*elements'] = [roles['*elements'][0]!, roles['*elements'][0]!];
+    roles.paging.total = 2;
+    expect(positionPagesComplete(pages(s))).toBe(false);
+  });
+
   test('a total that grows on a later page counts', () => {
     const s = fakeSnapshot();
     expect(positionPagesComplete([...pages(s), { data: { paging: { total: 2 } }, included: [] }])).toBe(false);
@@ -280,4 +294,6 @@ test('profileIdInFullProfile matches the slug in any case, or takes the only pro
   expect(profileIdInFullProfile(s.payloads.fullProfile, 'Jordan-Sample')).toBe(s.profileId);
   expect(profileIdInFullProfile(s.payloads.fullProfile, 'old-slug')).toBe(s.profileId);
   expect(profileIdInFullProfile(fakeSnapshot({ strangers: 2 }).payloads.fullProfile, 'old-slug')).toBeNull();
+  // A stray "%" doesn't throw.
+  expect(profileIdInFullProfile(s.payloads.fullProfile, 'jordan-%')).toBe(s.profileId);
 });

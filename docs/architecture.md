@@ -109,8 +109,9 @@ the slug doesn't resolve, the profile ID comes from the full profile.
 The About dialog counts as loaded only when its English headings ("Joined
 LinkedIn", "Verifications") are there, so another language reads as unknown
 rather than as "no verifications" or "no photo". A verification is a label
-("Identity"), sometimes with a "Verified using…" line; a list with neither
-rows nor the "no verifications" line reads as unknown too.
+with a "Verified using…" line, or one of LinkedIn's kinds on its own
+("Identity", "Workplace", "Education"). A list without those, without the "no
+verifications" line, or without its closing "Learn more" reads as unknown too.
 
 The Activity card shows posts only. When none is from the last 30 days, the
 capture also reads the member's Comments tab (comment IDs encode when they
