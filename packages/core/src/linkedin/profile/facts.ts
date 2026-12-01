@@ -179,6 +179,13 @@ function imageUrl(pic: any): string | null {
 /** Some Position entities are bare references (an entityUrn and nothing else); they aren't roles. */
 const isRole = (e: Entity) => !!(e.title || e.companyName || e.dateRange);
 
+/** Both lists' roles, each once (by title, company and start). */
+function mergeRoles(a: Position[], b: Position[]): Position[] {
+  const key = (p: Position) => JSON.stringify([p.title, p.company, p.start]);
+  const seen = new Set(a.map(key));
+  return [...a, ...b.filter((p) => !seen.has(key(p)))];
+}
+
 /** Roles in a payload, keeping only the owner's (child URNs embed the owner's profile ID). */
 function parsePositions(included: Entity[], pid: string | null): Position[] {
   const byUrn = new Map(included.filter((e) => typeof e.entityUrn === 'string').map((e) => [e.entityUrn as string, e]));
@@ -330,11 +337,14 @@ export function parseAbout(rsc: string) {
   const items = t.slice(vStart + 1, vEnd);
   const none = items.some((s) => /have any verifications/i.test(s));
   const verifications: string[] = [];
-  for (let i = 0; !none && i < items.length; i++) {
-    if (/^Verified/i.test(items[i + 1] ?? '')) verifications.push(`${items[i]}: ${items[++i]}`);
-    else if (VERIFICATION_KINDS.has(items[i]!)) verifications.push(items[i]!);
+  for (let i = 0; i < items.length; i++) {
+    const label = items[i]!;
+    if (/^Verified/i.test(label)) continue; // a detail line with no label above it
+    if (/^Verified/i.test(items[i + 1] ?? '')) verifications.push(`${label}: ${items[++i]}`);
+    else if (VERIFICATION_KINDS.has(label)) verifications.push(label);
   }
-  if (!none && !verifications.length) return null;
+  // Rows and the "no verifications" line together, or neither, is a layout we don't know.
+  if (none === verifications.length > 0) return null;
   return {
     joinedAt: parseMonthYear(after('Joined LinkedIn')),
     contactInfoUpdated: after('Contact info'),
@@ -528,8 +538,8 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
     memorialized: full?.memorialized ?? null,
     photo: full?.photo ?? null,
     background: full?.background ?? null,
-    // Partial pages still beat the full profile's 10 companies when they hold more.
-    positions: full && allPositions && (positionsComplete || allPositions.length > full.positions.length) ? allPositions : (full?.positions ?? []),
+    // Partial pages and the full profile's 10 companies each hold roles the other may lack.
+    positions: full && allPositions ? (positionsComplete ? allPositions : mergeRoles(full.positions, allPositions)) : (full?.positions ?? []),
     positionsComplete,
     educations: full?.educations ?? [],
     skills: skillNames?.length ? skillNames : (full?.skills ?? []),

@@ -56,6 +56,9 @@ describe('rsc', () => {
     // Text that isn't a verification doesn't count; a list of only that is unknown.
     expect(v(['Verify now'])).toBeNull();
     expect(v(['Verified by LinkedIn in April 2026'])).toBeNull();
+    expect(v(['Verified by LinkedIn in April 2026', 'Verified using work email in May 2026'])).toBeNull();
+    // A row and the "no verifications" line together contradict each other.
+    expect(v(['Identity', 'Jordan doesn’t have any verifications yet.'])).toBeNull();
     expect(v(['Get verified to build trust.', 'Jordan doesn’t have any verifications yet.'])!.verifications).toEqual([]);
     // Without "Learn more" the list's end is unknown.
     expect(parseAbout(['Joined LinkedIn', 'May 2015', 'Verifications', 'Identity', 'Close'].map((t, i) => `${i}:${JSON.stringify(['$', 'p', null, { children: [t] }])}`).join('\n'))).toBeNull();
@@ -281,6 +284,20 @@ describe('Experience completeness', () => {
     roles['*elements'] = [roles['*elements'][0]!, roles['*elements'][0]!];
     roles.paging.total = 2;
     expect(positionPagesComplete(pages(s))).toBe(false);
+  });
+
+  test('a partial role list keeps the full profile roles too, so the current role stays', () => {
+    const s = fakeSnapshot({
+      positions: [{ title: 'Lead', company: 'Now Co', startYear: 2024 }],
+      olderPositions: ['A', 'B', 'C'].map((t, i) => ({ title: t, company: `Old ${t}`, startYear: 2010 + i, endYear: 2011 + i })),
+      groupsTotal: 9,
+    });
+    // The pages hold only the older companies; the full profile holds the current one.
+    const page = pages(s)[0]!;
+    page.included = page.included.filter((e) => !JSON.stringify(e).includes('Now Co') && !String(e.entityUrn).endsWith(',0)'));
+    const f = extractProfileFacts(s, NOW);
+    expect(f.positionsComplete).toBe(false);
+    expect(f.positions.map((p) => p.title)).toEqual(['Lead', 'A', 'B', 'C']);
   });
 
   test('a total that grows on a later page counts', () => {
