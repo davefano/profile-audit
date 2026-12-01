@@ -68,6 +68,10 @@ export interface FakeProfile {
   positions?: FakePosition[];
   /** Older roles that only the paged Experience list returns, not the full profile. */
   olderPositions?: FakePosition[];
+  /** Companies the Experience list says it has, when more than it returned (a truncated list). */
+  groupsTotal?: number;
+  /** Roles the first company says it has beyond those it lists (a truncated group). */
+  unlistedRoles?: number;
   /** Upload time of a custom background banner; none by default. */
   backgroundUploadedAt?: number | null;
   certifications?: number;
@@ -140,6 +144,16 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
   ];
   const skillName = (i: number) => p.skillNames?.[i] ?? `Skill ${i}`;
   const allPositions = [...positions, ...(p.olderPositions ?? [])];
+  // The Experience list groups roles by company; each group lists its roles and says how many it has.
+  const companies = [...new Set(allPositions.map((x) => x.company))];
+  const groupEntities = companies.flatMap((company, g) => {
+    const roles = allPositions.flatMap((x, i) => (x.company === company ? [`urn:li:fsd_profilePosition:(${profileId},${i})`] : []));
+    const rolesUrn = `urn:li:collectionResponse:roles${g}`;
+    return [
+      { $type: 'com.linkedin.voyager.dash.identity.profile.PositionGroup', entityUrn: `urn:li:fsd_profilePositionGroup:(${profileId},${g})`, companyName: company, '*profilePositionInPositionGroup': rolesUrn },
+      { $type: 'com.linkedin.restli.common.CollectionResponse', entityUrn: rolesUrn, '*elements': roles, paging: { start: 0, count: 20, total: roles.length + (g ? 0 : (p.unlistedRoles ?? 0)) } },
+    ];
+  });
   const strangers = Array.from({ length: p.strangers ?? 0 }, (_, i) => {
     const sid = profileIdFor(900_000_000 + i);
     return [
@@ -277,8 +291,11 @@ export function fakeSnapshot(p: FakeProfile = {}): RawSnapshot {
       aboveActivityCard,
       positionGroups: [
         {
-          data: { paging: { start: 0, count: 50, total: allPositions.length } },
-          included: allPositions.flatMap(positionEntities),
+          data: {
+            paging: { start: 0, count: 50, total: p.groupsTotal ?? companies.length },
+            '*elements': companies.map((_, g) => `urn:li:fsd_profilePositionGroup:(${profileId},${g})`),
+          },
+          included: [...groupEntities, ...allPositions.flatMap(positionEntities)],
         },
       ],
       skills: {

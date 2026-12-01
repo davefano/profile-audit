@@ -21,7 +21,7 @@ export const SECTION_LABELS: Record<Section, string> = {
  * Parts of a capture a rule depends on. If a part failed to load, the rule is
  * "not checked": a failed request is never reported as a weak profile.
  */
-export type Part = 'profile' | 'about' | 'connections' | 'activity' | 'featured' | 'recommendations' | 'skills' | 'contact';
+export type Part = 'profile' | 'about' | 'connections' | 'activity' | 'featured' | 'recommendations' | 'skills' | 'contact' | 'roles';
 
 /** What a rule found. `null` from a check means the rule doesn't apply to this profile. */
 export interface Check {
@@ -55,6 +55,8 @@ export interface Rule {
   essential?: true;
   title: string;
   needs: Part[];
+  /** Parts needed only to fail: a pass stands without them, a fail without them is not checked. */
+  needsToFail?: Part[];
   check(facts: ProfileFacts, now: number): Check | null;
 }
 

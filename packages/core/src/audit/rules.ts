@@ -259,10 +259,11 @@ export const RULES: Rule[] = [
     essential: true,
     // The photo can be hidden from viewers outside the member's network; the
     // About-this-profile dialog still lists "Profile photo" then, and only then.
-    needs: ['profile', 'about'],
+    needs: ['profile'],
+    needsToFail: ['about'],
     check: (f) => {
       if (f.photo?.present) return pass('You have a profile photo.');
-      if (f.about!.photoUpdated) return pass('You have a profile photo, though not every viewer can see it.');
+      if (f.about?.photoUpdated) return pass('You have a profile photo, though not every viewer can see it.');
       return improve(
         'There is no profile photo.',
         'Add a clear, recent photo of your face. It is the first thing people see, and profiles without one get far fewer visits. Until there is one, the profile rates no higher than "good".',
@@ -431,7 +432,7 @@ export const RULES: Rule[] = [
     section: 'experience',
     weight: 2,
     title: 'Every role is filled out',
-    needs: ['profile'],
+    needs: ['profile', 'roles'],
     check: (f) =>
       everyRole(f.positions, (p) => (roleGaps(p).length ? `${p.title ?? 'untitled'} (${roleGaps(p).join(', ')})` : null), {
         all: `All ${plural(f.positions.length, 'role')} are filled out: a description, location, employment type and start date.`,
@@ -444,7 +445,7 @@ export const RULES: Rule[] = [
     section: 'experience',
     weight: 2,
     title: 'Roles use bullet points',
-    needs: ['profile'],
+    needs: ['profile', 'roles'],
     check: (f) => {
       const described = f.positions.filter((p) => p.description?.trim());
       return everyRole(described, (p) => (hasBullets(p.description) ? null : (p.title ?? 'untitled')), {
@@ -473,7 +474,7 @@ export const RULES: Rule[] = [
     section: 'experience',
     weight: 2,
     title: 'Roles link to company pages',
-    needs: ['profile'],
+    needs: ['profile', 'roles'],
     check: (f) =>
       everyRole(f.positions, (p) => (p.companyId ? null : (p.company ?? 'unnamed')), {
         all: 'Every role links to its company page.',

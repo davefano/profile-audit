@@ -30,7 +30,7 @@ Copied from Fake Profile Reporter's `packages/core/src/linkedin` (commit
 | `session.ts` | `createSession({ fetch, base, csrf })`: `voyager()`, `rsc()`, `html()`, signed in. |
 | `endpoints.ts` | Every URL and query ID, in one place, because LinkedIn changes them. |
 | `target.ts` | `profileSlugFromUrl(url)`. |
-| `profile/` | `captureProfile()` → raw snapshot (6 requests); `extractProfileFacts()` → `ProfileFacts`. |
+| `profile/` | `captureProfile()` → raw snapshot (12 requests); `extractProfileFacts()` → `ProfileFacts`. |
 | `ids.ts`, `join-estimate.ts` | Member IDs from profile IDs; account age; post times from post IDs. |
 
 Added here: `ProfileFacts` carries each role's description, location and
@@ -64,6 +64,9 @@ A rule is `{ id, section, weight, bonus?, title, needs, check }`:
   earns `weight × share`. Each finding carries the `credit` it earned (1 for a
   pass). The every-role rules use `everyRole()` in `rules.ts`.
 - `weight` is 1 (nice to have), 2 (matters) or 3 (fundamental).
+- `needsToFail` names parts needed only to fail: a pass stands without them,
+  and a fail without them is not checked. A visible photo passes even when the
+  About dialog didn't load; only that dialog can confirm there is none.
 - `essential: true` marks a core rule every profile should pass: failing it
   caps the level at `good` and lists it in the report's `capped`.
 - `bonus: true` keeps a rule out of the score. The level is `standout` when the
@@ -92,6 +95,17 @@ pause between them (12 requests, about 10 seconds):
 | profile page HTML | connection and follower counts, custom button, Open to Work |
 | About-this-member dialog (RSC) | join date, verifications |
 | following state, resolve (voyager) | exact followers, profile ID |
+
+Experience is paged by company group, by however many groups each page
+returned. Each group lists up to 20 roles and says how many it has, so the
+facts know whether `positions` is every role (`positionsComplete`). When it
+isn't (a page failed, a group or the list holds fewer than it says), the
+every-role rules are not checked; the others use the roles that loaded. When
+the slug doesn't resolve, the profile ID comes from the full profile.
+
+The About dialog counts as loaded only when its English headings ("Joined
+LinkedIn", "Verifications") are there, so another language reads as unknown
+rather than as "no verifications" or "no photo".
 
 The Activity card shows posts only. When none is from the last 30 days, the
 capture also reads the member's Comments tab (comment IDs encode when they

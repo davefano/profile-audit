@@ -281,6 +281,35 @@ describe('auditProfile', () => {
     expect(unknown.capped).toEqual([]);
   });
 
+  test('a visible photo passes even when the About dialog did not load', () => {
+    expect(status(audit(STRONG, (s) => delete s.payloads.about), 'photo.present')).toBe('pass');
+  });
+
+  test('an About dialog in another language is not checked, not "no verifications"', () => {
+    const r = audit(STRONG, (s) => (s.payloads.about = '0:["$","p",null,{"children":["Historique du compte"]}]'));
+    expect(status(r, 'basics.verified')).toBe('not_checked');
+  });
+
+  test('several roles at one company are all judged', () => {
+    const promoted = [role('Lead', 2024), role('Senior', 2021), role('Engineer', 2018)];
+    const r = audit({ ...STRONG, positions: [{ ...promoted[0]!, endYear: undefined }, ...promoted.slice(1)] });
+    expect(finding(r, 'experience.descriptions')?.detail).toStartWith('All 3 roles');
+  });
+
+  test('the every-role rules wait for every role', () => {
+    const roleRules = ['experience.descriptions', 'experience.bullets', 'experience.company_pages'];
+    // A company with more roles than it lists, a list with fewer companies than it says, or no list at all.
+    for (const r of [
+      audit({ ...STRONG, unlistedRoles: 2 }),
+      audit({ ...STRONG, groupsTotal: 12 }),
+      audit(STRONG, (s) => delete s.payloads.positionGroups),
+    ]) {
+      for (const id of roleRules) expect(status(r, id)).toBe('not_checked');
+      expect(status(r, 'experience.present')).toBe('pass');
+      expect(r.score).toBe(100);
+    }
+  });
+
   test('an old photo is a suggestion', () => {
     expect(status(audit({ ...STRONG, photoUploadedAt: NOW - 6 * 365 * DAY }), 'photo.recent')).toBe('improve');
   });

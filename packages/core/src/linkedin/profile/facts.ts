@@ -63,6 +63,12 @@ export interface ProfileFacts {
   photo: { present: boolean; uploadedAt: number | null } | null;
   background: { present: boolean; uploadedAt: number | null } | null;
   positions: Position[];
+  /**
+   * Whether `positions` is every role: the Experience pages loaded with every
+   * company and every role in each. When false, `positions` may be the full
+   * profile's first 10 companies.
+   */
+  positionsComplete: boolean;
   educations: Education[];
   /** Skill names included in the profile payload (LinkedIn returns a subset). */
   skills: string[];
@@ -177,6 +183,8 @@ function parsePositions(included: Entity[], pid: string | null): Position[] {
   return (
     included
       .filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Position') && own(e))
+      // Pages can repeat an entity; keep each role once.
+      .filter((e, i, all) => typeof e.entityUrn !== 'string' || all.findIndex((x) => x.entityUrn === e.entityUrn) === i)
       // Some Position entities are bare references (an entityUrn and nothing else); they aren't roles.
       .filter((x) => x.title || x.companyName || x.dateRange)
       .map((x) => ({
@@ -263,9 +271,37 @@ function parseFullProfile(json: unknown, want: { profileId: string | null; slug:
   };
 }
 
-/** Read the About-this-member dialog's label/value text pairs. */
+/** The profile ID of `slug` in a full-profile payload, for when the slug didn't resolve. */
+export function profileIdInFullProfile(json: unknown, slug: string): string | null {
+  const p = includedOf(json).find((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Profile') && e.publicIdentifier === slug);
+  return profileIdFromUrn(p?.entityUrn);
+}
+
+/**
+ * Whether the Experience pages hold every company group, and every role in
+ * each: a group lists up to 20 roles inline and says how many it has.
+ */
+export function positionPagesComplete(pages: unknown[]): boolean {
+  const total = (pages[0] as { data?: { paging?: { total?: unknown } } } | null)?.data?.paging?.total;
+  const included = pages.flatMap(includedOf);
+  const byUrn = new Map(included.filter((e) => typeof e.entityUrn === 'string').map((e) => [e.entityUrn as string, e]));
+  const groups = [...new Map(included.filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.PositionGroup')).map((g) => [g.entityUrn, g])).values()];
+  if (typeof total !== 'number' || groups.length < total) return false;
+  return groups.every((g) => {
+    const roles = byUrn.get(g['*profilePositionInPositionGroup']);
+    const listed = roles?.['*elements'];
+    return typeof roles?.paging?.total === 'number' && Array.isArray(listed) && listed.length >= roles.paging.total;
+  });
+}
+
+/**
+ * Read the About-this-member dialog's label/value text pairs. Null when its
+ * English headings aren't there (another language, or a new layout), so a
+ * missing label reads as unknown rather than absent.
+ */
 export function parseAbout(rsc: string) {
   const t = rscTexts(rsc);
+  if (!t.includes('Joined LinkedIn') || !t.includes('Verifications')) return null;
   const after = (label: string) => {
     const i = t.indexOf(label);
     return i >= 0 ? (t[i + 1] ?? null) : null;
@@ -430,6 +466,7 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
   // Later payloads complete what the full profile cuts short.
   const groupPages = snap.payloads.positionGroups;
   const allPositions = groupPages?.length ? parsePositions(groupPages.flatMap(includedOf), full?.profileId ?? wantId) : null;
+  const positionsComplete = !!full && !!groupPages?.length && positionPagesComplete(groupPages);
   const skillNames = snap.payloads.skills != null ? parseSkillNames(snap.payloads.skills) : null;
   const summary = full?.summary ?? null;
   // The profile API sometimes drops About's line breaks; the card keeps them.
@@ -475,7 +512,9 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
     memorialized: full?.memorialized ?? null,
     photo: full?.photo ?? null,
     background: full?.background ?? null,
-    positions: allPositions && full ? allPositions : (full?.positions ?? []),
+    // Partial pages still beat the full profile's 10 companies when they hold more.
+    positions: full && allPositions && (positionsComplete || allPositions.length > full.positions.length) ? allPositions : (full?.positions ?? []),
+    positionsComplete,
     educations: full?.educations ?? [],
     skills: skillNames?.length ? skillNames : (full?.skills ?? []),
     skillCount: Math.max(full?.skillCount ?? 0, skillNames?.length ?? 0),

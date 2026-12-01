@@ -44,10 +44,12 @@ describe('rsc', () => {
 
   test('parseAbout reads join date and verifications', () => {
     const s = fakeSnapshot({ joinedAt: Date.UTC(2013, 4, 15), verifications: [['Identity', 'Verified by LinkedIn in April 2026']] });
-    const a = parseAbout(s.payloads.about!);
+    const a = parseAbout(s.payloads.about!)!;
     expect(new Date(a.joinedAt!).toISOString().slice(0, 7)).toBe('2013-05');
     expect(a.verifications).toEqual(['Identity: Verified by LinkedIn in April 2026']);
-    expect(parseAbout(fakeSnapshot().payloads.about!).verifications).toEqual([]);
+    expect(parseAbout(fakeSnapshot().payloads.about!)!.verifications).toEqual([]);
+    // Without its English headings the dialog is unknown, not empty.
+    expect(parseAbout('0:["$","p",null,{"children":["Historique du compte"]}]')).toBeNull();
   });
 
   test('mutual connections text', () => {
@@ -219,4 +221,26 @@ test('captureProfile makes the expected requests and assembles a snapshot', asyn
   const f = extractProfileFacts(snap, NOW);
   expect(f.memberId).toBe(700_000_001);
   expect(f.activity?.newestCommentAt).toBeGreaterThan(Date.now() - 2 * 86_400_000);
+});
+
+test('captureProfile finds the profile ID without resolve, and pages Experience by what each page returned', async () => {
+  const fixture = fakeSnapshot();
+  const group = (g: number) => `urn:li:fsd_profilePositionGroup:(x,${g})`;
+  const starts: number[] = [];
+  const fakeFetch = (async (url: string) => {
+    const json = (b: unknown) => new Response(JSON.stringify(b));
+    if (url.includes('dash/profiles')) return json(fixture.payloads.fullProfile);
+    if (url.includes('profilePositionGroups')) {
+      // LinkedIn returns 20 of the 50 asked for, of 45 in all.
+      const start = Number(/start=(\d+)/.exec(url)![1]);
+      starts.push(start);
+      const n = Math.min(20, 45 - start);
+      return json({ data: { paging: { start, count: 50, total: 45 }, '*elements': Array.from({ length: n }, (_, i) => group(start + i)) }, included: [] });
+    }
+    return new Response('nope', { status: 404 });
+  }) as typeof fetch;
+  const snap = await captureProfile('jordan-sample-0a1b2c', { fetch: fakeFetch, csrf: 'ajax:test', pauseMs: 0, includeActivity: false });
+  expect(snap.errors.resolve).toBeTruthy();
+  expect(snap.profileId).toBe(fixture.profileId);
+  expect(starts).toEqual([0, 20, 40]);
 });

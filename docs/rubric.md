@@ -9,7 +9,8 @@ is a rule in `packages/core/src/audit/rules.ts`.
 The score is the earned weight over the checked weight of these rules. A rule
 judged on every role earns the share of roles that pass it: 10 of 15 roles
 filled out earns 2/3 of its weight. It counts as passed only when every role
-passes, and its tip lists the roles still to fix.
+passes, and its tip lists the roles still to fix. These rules wait for every
+role: when the Experience list didn't fully load, they're not checked.
 
 | Rule | Passes when | Weight |
 |---|---|---|

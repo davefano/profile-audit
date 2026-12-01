@@ -13,6 +13,7 @@ const PART_LABELS: Record<Part, string> = {
   recommendations: 'the Recommendations and Skills cards',
   skills: 'the full skills list',
   contact: 'the contact info and the profile\'s top card',
+  roles: 'every role in Experience',
 };
 
 function loaded(f: ProfileFacts, part: Part): boolean {
@@ -32,6 +33,8 @@ function loaded(f: ProfileFacts, part: Part): boolean {
     case 'skills':
       // The full profile names only some skills; the skills list names all of them.
       return f.profileLoaded && f.skills.length >= f.skillCount;
+    case 'roles':
+      return f.positionsComplete;
     case 'contact':
       // openToWork is null exactly when the profile page (and its custom button) didn't load.
       return f.contactFields != null && f.openToWork != null;
@@ -52,6 +55,11 @@ export function auditProfile(facts: ProfileFacts, now = Date.now(), rules: Rule[
     }
     const c = rule.check(facts, now);
     if (!c) continue;
+    const unconfirmed = c.pass ? [] : (rule.needsToFail ?? []).filter((p) => !loaded(facts, p));
+    if (unconfirmed.length) {
+      findings.push({ ...base, status: 'not_checked', credit: 0, detail: `Couldn't read ${unconfirmed.map((p) => PART_LABELS[p]).join(' or ')} this time.` });
+      continue;
+    }
     // Only a full pass is a pass; a share short of it still earns part of the weight.
     const credit = c.pass ? 1 : Math.min(Math.max(c.share ?? 0, 0), 1);
     findings.push({ ...base, status: c.pass ? 'pass' : 'improve', detail: c.detail, credit, ...(c.pass || !c.tip ? {} : { tip: c.tip }) });
