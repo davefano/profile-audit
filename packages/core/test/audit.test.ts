@@ -305,9 +305,16 @@ describe('auditProfile', () => {
       audit(STRONG, (s) => delete s.payloads.positionGroups),
     ]) {
       for (const id of roleRules) expect(status(r, id)).toBe('not_checked');
+      expect(status(r, 'experience.results')).toBe('pass'); // a pass stands on the roles that loaded
       expect(status(r, 'experience.present')).toBe('pass');
       expect(r.score).toBe(100);
     }
+  });
+
+  test('no numbers in a partial role list is not checked', () => {
+    const plain = STRONG.positions!.map((p) => ({ ...p, description: bullets('Owned the payments platform end to end.', 'Ran the on-call rota.') }));
+    expect(status(audit({ ...STRONG, positions: plain }), 'experience.results')).toBe('improve');
+    expect(status(audit({ ...STRONG, positions: plain, groupsTotal: 12 }), 'experience.results')).toBe('not_checked');
   });
 
   test('an old photo is a suggestion', () => {

@@ -101,12 +101,16 @@ Experience is paged by company group, by however many groups each page
 returned. Each group lists up to 20 roles and says how many it has, so the
 facts know whether `positions` is every role (`positionsComplete`). When it
 isn't (a page failed, a group or the list holds fewer than it says), the
-every-role rules are not checked; the others use the roles that loaded. When
+every-role rules are not checked; the others use the roles that loaded, and
+`experience.results` needs every role only to fail. Each role a group lists
+must come through as a role, not a bare reference. When
 the slug doesn't resolve, the profile ID comes from the full profile.
 
 The About dialog counts as loaded only when its English headings ("Joined
 LinkedIn", "Verifications") are there, so another language reads as unknown
-rather than as "no verifications" or "no photo".
+rather than as "no verifications" or "no photo". A verification is a label
+("Identity"), sometimes with a "Verified using…" line; a list with neither
+rows nor the "no verifications" line reads as unknown too.
 
 The Activity card shows posts only. When none is from the last 30 days, the
 capture also reads the member's Comments tab (comment IDs encode when they

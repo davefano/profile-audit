@@ -177,16 +177,18 @@ function imageUrl(pic: any): string | null {
 }
 
 /** Roles in a payload, keeping only the owner's (child URNs embed the owner's profile ID). */
+/** Some Position entities are bare references (an entityUrn and nothing else); they aren't roles. */
+const isRole = (e: Entity) => !!(e.title || e.companyName || e.dateRange);
+
 function parsePositions(included: Entity[], pid: string | null): Position[] {
   const byUrn = new Map(included.filter((e) => typeof e.entityUrn === 'string').map((e) => [e.entityUrn as string, e]));
   const own = (e: Entity) => !String(e.entityUrn ?? '').includes('(') || (!!pid && String(e.entityUrn).includes(`(${pid},`));
   return (
     included
       .filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Position') && own(e))
+      .filter(isRole)
       // Pages can repeat an entity; keep each role once.
       .filter((e, i, all) => typeof e.entityUrn !== 'string' || all.findIndex((x) => x.entityUrn === e.entityUrn) === i)
-      // Some Position entities are bare references (an entityUrn and nothing else); they aren't roles.
-      .filter((x) => x.title || x.companyName || x.dateRange)
       .map((x) => ({
         title: str(x.title),
         company: str(x.companyName),
@@ -273,24 +275,32 @@ function parseFullProfile(json: unknown, want: { profileId: string | null; slug:
 
 /** The profile ID of `slug` in a full-profile payload, for when the slug didn't resolve. */
 export function profileIdInFullProfile(json: unknown, slug: string): string | null {
-  const p = includedOf(json).find((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Profile') && e.publicIdentifier === slug);
+  const profiles = includedOf(json).filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Profile'));
+  const want = decodeURIComponent(slug).toLowerCase();
+  const p = profiles.find((e) => typeof e.publicIdentifier === 'string' && e.publicIdentifier.toLowerCase() === want) ?? (profiles.length === 1 ? profiles[0] : undefined);
   return profileIdFromUrn(p?.entityUrn);
 }
 
 /**
  * Whether the Experience pages hold every company group, and every role in
- * each: a group lists up to 20 roles inline and says how many it has.
+ * each: a group lists up to 20 roles inline and says how many it has, and
+ * each role it lists must have come through as a role, not a bare reference.
  */
 export function positionPagesComplete(pages: unknown[]): boolean {
-  const total = (pages[0] as { data?: { paging?: { total?: unknown } } } | null)?.data?.paging?.total;
+  const totals = pages.map((p) => (p as { data?: { paging?: { total?: unknown } } } | null)?.data?.paging?.total);
+  if (!totals.length || !totals.every((t) => typeof t === 'number')) return false;
+  const total = Math.max(...(totals as number[]));
   const included = pages.flatMap(includedOf);
   const byUrn = new Map(included.filter((e) => typeof e.entityUrn === 'string').map((e) => [e.entityUrn as string, e]));
+  const roleUrns = new Set(included.filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.Position') && isRole(e)).map((e) => e.entityUrn));
   const groups = [...new Map(included.filter((e) => typeof e.$type === 'string' && e.$type.endsWith('.identity.profile.PositionGroup')).map((g) => [g.entityUrn, g])).values()];
-  if (typeof total !== 'number' || groups.length < total) return false;
+  if (groups.length < total) return false;
   return groups.every((g) => {
     const roles = byUrn.get(g['*profilePositionInPositionGroup']);
     const listed = roles?.['*elements'];
-    return typeof roles?.paging?.total === 'number' && Array.isArray(listed) && listed.length >= roles.paging.total;
+    return (
+      typeof roles?.paging?.total === 'number' && Array.isArray(listed) && listed.length >= roles.paging.total && listed.every((u: unknown) => roleUrns.has(u))
+    );
   });
 }
 
@@ -306,18 +316,18 @@ export function parseAbout(rsc: string) {
     const i = t.indexOf(label);
     return i >= 0 ? (t[i + 1] ?? null) : null;
   };
-  const verifications: string[] = [];
+  // Each verification is a label ("Identity"), sometimes followed by how ("Verified using…").
+  // A list with neither rows nor the "no verifications" line is a layout we don't know.
   const vStart = t.indexOf('Verifications');
-  if (vStart >= 0) {
-    const vEnd = t.findIndex((s, i) => i > vStart && /^Learn more/i.test(s));
-    const items = t.slice(vStart + 1, vEnd > 0 ? vEnd : undefined);
-    for (let i = 0; i < items.length; i++) {
-      if (/have any verifications/i.test(items[i]!)) break;
-      if (/^Verified/i.test(items[i + 1] ?? '')) {
-        verifications.push(`${items[i]}: ${items[i + 1]}`);
-        i++;
-      }
-    }
+  const vEnd = t.findIndex((s, i) => i > vStart && /^Learn more/i.test(s));
+  const items = t.slice(vStart + 1, vEnd > 0 ? vEnd : undefined);
+  if (!items.length) return null;
+  const verifications: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    if (/have any verifications/i.test(items[i]!)) break;
+    if (/^Verified/i.test(items[i]!)) continue;
+    if (/^Verified/i.test(items[i + 1] ?? '')) verifications.push(`${items[i]}: ${items[++i]}`);
+    else verifications.push(items[i]!);
   }
   return {
     joinedAt: parseMonthYear(after('Joined LinkedIn')),
@@ -513,7 +523,7 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
     photo: full?.photo ?? null,
     background: full?.background ?? null,
     // Partial pages still beat the full profile's 10 companies when they hold more.
-    positions: full && allPositions && (positionsComplete || allPositions.length > full.positions.length) ? allPositions : (full?.positions ?? []),
+    positions: full && allPositions && (positionsComplete || allPositions.length >= full.positions.length) ? allPositions : (full?.positions ?? []),
     positionsComplete,
     educations: full?.educations ?? [],
     skills: skillNames?.length ? skillNames : (full?.skills ?? []),

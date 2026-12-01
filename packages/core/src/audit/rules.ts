@@ -461,6 +461,8 @@ export const RULES: Rule[] = [
     weight: 1,
     title: 'Results are quantified',
     needs: ['profile'],
+    // A partial list could leave out the role with the numbers.
+    needsToFail: ['roles'],
     check: (f) => {
       const text = f.positions.map((p) => p.description ?? '').join('\n');
       if (!text.trim()) return null;

@@ -65,6 +65,7 @@ export async function captureProfile(slug: string, opts: CaptureOptions = {}): P
       // The facts check the pages hold every group and role before the rules trust them.
       const pages: unknown[] = [];
       for (let start = 0; pages.length < 4; ) {
+        if (pages.length && pause) await new Promise((r) => setTimeout(r, pause));
         const page = await s.voyager(endpoints.positionGroups(profileId, start, 50));
         pages.push(page);
         const data = (page as { data?: { paging?: { total?: unknown }; '*elements'?: unknown } } | null)?.data;

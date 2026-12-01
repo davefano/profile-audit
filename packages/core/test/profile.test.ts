@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { captureProfile, commentIds, contactLabels, estimateJoinedAt, parseFeatured, parseTopCard, extractProfileFacts, memberIdFromProfileId, parseAbout, parseCountText, parseMutual, postTimestampMs, rscTexts } from '../src/linkedin';
+import { captureProfile, commentIds, contactLabels, estimateJoinedAt, parseFeatured, parseTopCard, extractProfileFacts, memberIdFromProfileId, parseAbout, positionPagesComplete, profileIdInFullProfile, parseCountText, parseMutual, postTimestampMs, rscTexts } from '../src/linkedin';
 import { fakeSnapshot, postIdAt, profileIdFor } from './fixtures';
 
 const NOW = Date.UTC(2026, 10, 17);
@@ -48,6 +48,11 @@ describe('rsc', () => {
     expect(new Date(a.joinedAt!).toISOString().slice(0, 7)).toBe('2013-05');
     expect(a.verifications).toEqual(['Identity: Verified by LinkedIn in April 2026']);
     expect(parseAbout(fakeSnapshot().payloads.about!)!.verifications).toEqual([]);
+    // A verification can be a label alone; an empty list is a layout we don't know.
+    const v = (items: string[]) => parseAbout(`0:${JSON.stringify(['$', 'p', null, { children: ['x'] }])}\n` + ['Joined LinkedIn', 'May 2015', 'Verifications', ...items, 'Learn more about verifications'].map((t, i) => `${i + 1}:${JSON.stringify(['$', 'p', null, { children: [t] }])}`).join('\n'));
+    expect(v(['Identity'])!.verifications).toEqual(['Identity']);
+    expect(v(['Workplace', 'Verified using work email in May 2026', 'Identity'])!.verifications).toEqual(['Workplace: Verified using work email in May 2026', 'Identity']);
+    expect(v([])).toBeNull();
     // Without its English headings the dialog is unknown, not empty.
     expect(parseAbout('0:["$","p",null,{"children":["Historique du compte"]}]')).toBeNull();
   });
@@ -243,4 +248,36 @@ test('captureProfile finds the profile ID without resolve, and pages Experience 
   expect(snap.errors.resolve).toBeTruthy();
   expect(snap.profileId).toBe(fixture.profileId);
   expect(starts).toEqual([0, 20, 40]);
+});
+
+describe('Experience completeness', () => {
+  const pages = (s: ReturnType<typeof fakeSnapshot>) => s.payloads.positionGroups as { data: { paging: { total: number } }; included: Record<string, unknown>[] }[];
+
+  test('a bare reference ahead of the full role keeps the role', () => {
+    const s = fakeSnapshot();
+    const role = pages(s)[0]!.included.find((e) => String(e.$type).endsWith('.Position'))!;
+    pages(s).unshift({ data: { paging: { total: 1 } }, included: [{ $type: role.$type, entityUrn: role.entityUrn }] });
+    const f = extractProfileFacts(s, NOW);
+    expect(f.positions).toHaveLength(1);
+    expect(f.positionsComplete).toBe(true);
+  });
+
+  test('a listed role that came through only as a bare reference leaves the list incomplete', () => {
+    const s = fakeSnapshot();
+    const page = pages(s)[0]!;
+    page.included = page.included.map((e) => (String(e.$type).endsWith('.Position') ? { $type: e.$type, entityUrn: e.entityUrn } : e));
+    expect(positionPagesComplete(pages(s))).toBe(false);
+  });
+
+  test('a total that grows on a later page counts', () => {
+    const s = fakeSnapshot();
+    expect(positionPagesComplete([...pages(s), { data: { paging: { total: 2 } }, included: [] }])).toBe(false);
+  });
+});
+
+test('profileIdInFullProfile matches the slug in any case, or takes the only profile', () => {
+  const s = fakeSnapshot({ slug: 'jordan-sample' });
+  expect(profileIdInFullProfile(s.payloads.fullProfile, 'Jordan-Sample')).toBe(s.profileId);
+  expect(profileIdInFullProfile(s.payloads.fullProfile, 'old-slug')).toBe(s.profileId);
+  expect(profileIdInFullProfile(fakeSnapshot({ strangers: 2 }).payloads.fullProfile, 'old-slug')).toBeNull();
 });
