@@ -32,8 +32,8 @@ Or build it yourself from source; see below.
 
 The extension reads the profile in your active LinkedIn tab, using your own
 signed-in session, one profile at a time. It makes no changes on LinkedIn and
-has no server: the profile and the audit stay in your browser. Settings are
-kept in the browser's extension storage.
+has no server: the profile and the audit stay in your browser. The only thing
+it remembers is which tab, Audit or Career, you had open last.
 
 Opening someone else's profile records a profile view, as it would without
 the extension.
@@ -49,6 +49,7 @@ until the extension is updated.
 packages/core/         shared TypeScript, no runtime deps; see docs/architecture.md
   src/linkedin/        data layer: read and parse a profile (no judging)
   src/audit/           rules: ProfileFacts in, findings and a score out (no fetching)
+  src/career/          Experience and Education as dates and tenure (describes, never scores)
 apps/extension/        the browser extension (WXT)
   entrypoints/content.ts      serves the LinkedIn bridge in your LinkedIn tab
   entrypoints/background.ts   toolbar toggle
@@ -56,7 +57,7 @@ apps/extension/        the browser extension (WXT)
   entrypoints/popup/          Safari popup (Safari has no sidebar API)
   lib/linkedin/               reusable LinkedIn bridge and client (no feature logic)
   lib/audit/                  the audit feature: read the active profile, run the rules
-  lib/panel/                  the UI
+  lib/panel/                  the UI: Audit and Career tabs
 ```
 
 ## Setup
@@ -91,5 +92,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-[MIT](LICENSE). The bundled Geist font (`apps/extension/lib/panel/fonts/`) is
-under the SIL Open Font License; see `OFL.txt` beside it.
+[MIT](LICENSE). The bundled Geist, Geist Mono and Geist Pixel fonts
+(`apps/extension/lib/panel/fonts/`) are under the SIL Open Font License; see
+`OFL.txt` beside them.

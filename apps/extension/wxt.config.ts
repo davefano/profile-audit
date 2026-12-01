@@ -5,7 +5,7 @@ export default defineConfig({
   manifest: ({ browser }) => ({
     name: 'Profile Audit',
     description: 'Checks a LinkedIn profile against clear rules and suggests what to improve, in a side panel.',
-    permissions: ['storage', 'activeTab', 'scripting'],
+    permissions: ['activeTab', 'scripting'],
     // www.linkedin.com: the content script reads the profile with your own session.
     host_permissions: ['https://*.linkedin.com/*'],
     action: { default_title: 'Toggle Profile Audit side panel' },

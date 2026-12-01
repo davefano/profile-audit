@@ -44,7 +44,7 @@ changes an endpoint, the fix likely applies to both.
 - **Profile data leaves the browser only to the AI provider the user
   configured, with their own key, when they ask for it.** No other server.
 - **Layers.** `packages/core/src/linkedin` (fetch and parse) never imports
-  `packages/core/src/audit` (rules); `packages/core/test/layers.test.ts`
+  `packages/core/src/audit` (rules) or `packages/core/src/career` (describes, never scores); `packages/core/test/layers.test.ts`
   enforces it. In the extension, `lib/linkedin/` stays feature-free
   (`apps/extension/test/layers.test.ts`).
 
