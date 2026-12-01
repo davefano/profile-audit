@@ -297,7 +297,7 @@ describe('Experience completeness', () => {
     page.included = page.included.filter((e) => !JSON.stringify(e).includes('Now Co') && !String(e.entityUrn).endsWith(',0)'));
     const f = extractProfileFacts(s, NOW);
     expect(f.positionsComplete).toBe(false);
-    expect(f.positions.map((p) => p.title)).toEqual(['Lead', 'A', 'B', 'C']);
+    expect(f.positions.map((p) => p.title).sort()).toEqual(['A', 'B', 'C', 'Lead']);
   });
 
   test('a total that grows on a later page counts', () => {

@@ -179,7 +179,7 @@ function imageUrl(pic: any): string | null {
 /** Some Position entities are bare references (an entityUrn and nothing else); they aren't roles. */
 const isRole = (e: Entity) => !!(e.title || e.companyName || e.dateRange);
 
-/** Both lists' roles, each once (by title, company and start). */
+/** Both lists' roles, each once (by title, company and start); the first list's copy wins. */
 function mergeRoles(a: Position[], b: Position[]): Position[] {
   const key = (p: Position) => JSON.stringify([p.title, p.company, p.start]);
   const seen = new Set(a.map(key));
@@ -538,8 +538,9 @@ export function extractProfileFacts(snap: RawSnapshot, now = Date.now()): Profil
     memorialized: full?.memorialized ?? null,
     photo: full?.photo ?? null,
     background: full?.background ?? null,
-    // Partial pages and the full profile's 10 companies each hold roles the other may lack.
-    positions: full && allPositions ? (positionsComplete ? allPositions : mergeRoles(full.positions, allPositions)) : (full?.positions ?? []),
+    // Partial pages and the full profile's 10 companies each hold roles the other may lack;
+    // the pages' copy of a role carries its media, so it wins.
+    positions: full && allPositions ? (positionsComplete ? allPositions : mergeRoles(allPositions, full.positions)) : (full?.positions ?? []),
     positionsComplete,
     educations: full?.educations ?? [],
     skills: skillNames?.length ? skillNames : (full?.skills ?? []),
